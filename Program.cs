@@ -14,10 +14,13 @@ builder.Services.AddRazorComponents()
 // ========================================================================
 // SQLite database (reference data: symbols, industry groups, sub-groups)
 // ========================================================================
+// The SQLite file and its schema are managed manually by the developer.
+// See Data/sqlite-schema.sql.
+//
 // In Development the database lives inside the project folder under
-// Data/Databases/ so it sits next to the schema script and stays under
-// version control (if desired). ContentRootPath points at the project
-// folder, NOT bin/, so `dotnet clean` / `dotnet build` will never touch it.
+// Data/Databases/ so it sits next to the schema script. ContentRootPath
+// points at the project folder, NOT bin/, so `dotnet clean` / `dotnet
+// build` will never touch it.
 //
 // In Production we move it to a stable per-user location so that
 // re-publishing or relocating the app folder cannot destroy user data.
@@ -55,56 +58,65 @@ Directory.CreateDirectory(Path.GetDirectoryName(sqlitePath)!);
 builder.Services.AddDbContextFactory<AppDbContext>(options =>
     options.UseSqlite($"Data Source={sqlitePath};Foreign Keys=True"));
 
+// ========================================================================
+// DuckDB database (market data: daily closing prices)
+// ========================================================================
+// The DuckDB file and its schema are managed manually by the developer.
+// See Data/duckdb-schema.sql.
+string duckPath;
+
+if (builder.Environment.IsDevelopment())
+{
+    // {ProjectRoot}/Data/Databases/market.duckdb
+    duckPath = Path.Combine(
+        builder.Environment.ContentRootPath,
+        "Data",
+        "Databases",
+        "market.duckdb");
+}
+else
+{
+    var appData = Environment.GetFolderPath(
+        Environment.SpecialFolder.LocalApplicationData);
+    var dataDir = Path.Combine(appData, "StrategyMate");
+    Directory.CreateDirectory(dataDir);
+    duckPath = Path.Combine(dataDir, "market.duckdb");
+}
+
+// MarketDbContext is stateless (just holds the connection string) and
+// cheap to construct, so a singleton is appropriate.
+builder.Services.AddSingleton(new MarketDbContext(duckPath));
+
+// ========================================================================
+// TSETMC HTTP client
+// ========================================================================
+// Typed HttpClient for the TSETMC public API. The client is configured
+// once here so callers don't need to manage User-Agent or timeouts.
+builder.Services.AddHttpClient<ITsetmcService, TsetmcService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+
+    // The TSETMC API rejects requests without a browser-like User-Agent.
+    client.DefaultRequestHeaders.Add("User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+
+    // The API returns JSON for all endpoints we consume.
+    client.DefaultRequestHeaders.Add("Accept", "application/json");
+});
 
 // ========================================================================
 // Application services
 // ========================================================================
-// Read-only access to the reference data tables.
+// Read-only access to the SQLite reference data tables.
 builder.Services.AddScoped<ISymbolService, SymbolService>();
+
+// Read/write access to the DuckDB market data.
+builder.Services.AddScoped<IMarketDataService, MarketDataService>();
 
 // ========================================================================
 // Build the application
 // ========================================================================
 var app = builder.Build();
-
-// ========================================================================
-// Ensure database schemas exist on startup
-// ========================================================================
-// We deliberately use a hand-written SQL script (Data/sqlite-schema.sql)
-// rather than EF Core's EnsureCreated, because the script defines:
-//   - TEXT timestamps (SQLite has no real DATE/TIMESTAMP type),
-//   - specific indexes with explicit names,
-//   - an AFTER UPDATE trigger that maintains UPDATED_AT,
-//   - foreign keys with ON DELETE RESTRICT.
-// EF Core's EnsureCreated would produce a slightly different schema and
-// miss the trigger.
-using (var scope = app.Services.CreateScope())
-{
-    var dbFactory = scope.ServiceProvider
-        .GetRequiredService<IDbContextFactory<AppDbContext>>();
-
-    await using var ctx = await dbFactory.CreateDbContextAsync();
-
-    var scriptPath = Path.Combine(
-        builder.Environment.ContentRootPath,
-        "Data",
-        "sqlite-schema.sql");
-
-    if (File.Exists(scriptPath))
-    {
-        var sql = await File.ReadAllTextAsync(scriptPath);
-
-        // SQLite's ADO.NET provider executes multiple statements in a
-        // single ExecuteSqlRaw call, which is exactly what we need.
-        await ctx.Database.ExecuteSqlRawAsync(sql);
-    }
-    else
-    {
-        // Fallback only if the script is missing. This will produce a
-        // slightly different schema (no trigger, no explicit index names).
-        await ctx.Database.EnsureCreatedAsync();
-    }
-}
 
 // ========================================================================
 // HTTP request pipeline

@@ -1,0 +1,202 @@
+@page "/sync-symbol"
+@using Microsoft.EntityFrameworkCore
+@using StrategyMate.Data
+@using StrategyMate.Models
+@using StrategyMate.Services
+@inject IDbContextFactory<AppDbContext> DbContextFactory
+@inject IMarketDataService MarketData
+@inject ITsetmcService TsetmcService
+@inject ILogger<SyncSymbol> Logger
+
+<PageTitle>Sync Symbol</PageTitle>
+
+<div class="container py-4" dir="rtl">
+
+    <!-- ================= Header ================= -->
+    <div class="mb-4">
+        <h3 class="mb-1 fw-bold">
+            <i class="bi bi-cloud-download text-primary me-2"></i>
+            Sync Single Symbol
+        </h3>
+        <small class="text-muted">
+            Fetch daily closing prices for a single instrument and store them in DuckDB.
+        </small>
+    </div>
+
+    <!-- ================= Input ================= -->
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-8">
+                    <label class="form-label small text-muted" for="instrumentCode">
+                        Instrument Code (insCode)
+                    </label>
+                    <input id="instrumentCode"
+                           class="form-control"
+                           placeholder="e.g. 19040514831923530"
+                           @bind="instrumentCode"
+                           disabled="@isRunning" />
+                </div>
+                <div class="col-md-4">
+                    <button class="btn btn-primary w-100"
+                            @onclick="SyncAsync"
+                            disabled="@isRunning">
+                        @if (isRunning)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Syncing...</span>
+                        }
+                        else
+                        {
+                            <i class="bi bi-arrow-repeat me-1"></i>
+                            <span>Fetch &amp; Store</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= Status ================= -->
+    @if (!string.IsNullOrEmpty(statusMessage))
+    {
+        <div class="alert @(isError ? "alert-danger" : "alert-success") d-flex align-items-center">
+            <i class="bi @(isError ? "bi-exclamation-triangle" : "bi-check-circle") me-2"></i>
+            <div>@statusMessage</div>
+        </div>
+    }
+
+    <!-- ================= Summary ================= -->
+    @if (summary is not null)
+    {
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white border-bottom">
+                <h6 class="mb-0 fw-bold">Result</h6>
+            </div>
+            <div class="card-body">
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <div class="text-muted small">Symbol</div>
+                        <div class="fs-5 fw-bold">@summary.SymbolName</div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="text-muted small">Records fetched</div>
+                        <div class="fs-5 fw-bold">@summary.FetchedCount</div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="text-muted small">Records in DB (total)</div>
+                        <div class="fs-5 fw-bold">@summary.StoredCount</div>
+                    </div>
+                </div>
+                @if (summary.FetchedCount > 0)
+                {
+                    <hr />
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <div class="text-muted small">First date</div>
+                            <div>@summary.FirstDate.ToString("yyyy-MM-dd")</div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="text-muted small">Last date</div>
+                            <div>@summary.LastDate.ToString("yyyy-MM-dd")</div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private string instrumentCode = string.Empty;
+    private bool isRunning;
+    private bool isError;
+    private string? statusMessage;
+    private SyncSummary? summary;
+
+    private record SyncSummary(
+        string SymbolName,
+        int FetchedCount,
+        long StoredCount,
+        DateTime FirstDate,
+        DateTime LastDate);
+
+    private async Task SyncAsync()
+    {
+        if (string.IsNullOrWhiteSpace(instrumentCode))
+        {
+            isError = true;
+            statusMessage = "Please enter an instrument code.";
+            return;
+        }
+
+        isRunning = true;
+        isError = false;
+        statusMessage = "Starting...";
+        summary = null;
+        StateHasChanged();
+
+        try
+        {
+            // 1. Look up the symbol in SQLite.
+            await using var db = await DbContextFactory.CreateDbContextAsync();
+            var symbol = await db.Symbols
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.InstrumentCode == instrumentCode);
+
+            if (symbol is null)
+            {
+                isError = true;
+                statusMessage = $"Symbol '{instrumentCode}' was not found in SQLite.";
+                return;
+            }
+
+            // 2. Fetch from TSETMC.
+            statusMessage = $"Fetching data for {symbol.SymbolName}...";
+            StateHasChanged();
+
+            var prices = await TsetmcService.GetClosingPricesAsync(instrumentCode);
+
+            if (prices.Count == 0)
+            {
+                isError = true;
+                statusMessage = $"No data returned from TSETMC for '{instrumentCode}'.";
+                return;
+            }
+
+            // 3. Fill in SymbolId.
+            foreach (var p in prices)
+            {
+                p.SymbolId = symbol.Id;
+            }
+
+            // 4. Store in DuckDB.
+            statusMessage = $"Storing {prices.Count} records in DuckDB...";
+            StateHasChanged();
+
+            await MarketData.UpsertPricesAsync(symbol.Id, instrumentCode, prices);
+
+            var storedCount = await MarketData.CountAsync(instrumentCode);
+
+            summary = new SyncSummary(
+                symbol.SymbolName,
+                prices.Count,
+                storedCount,
+                prices.Min(p => p.TradeDate),
+                prices.Max(p => p.TradeDate));
+
+            statusMessage = $"Successfully synced {prices.Count} records for {symbol.SymbolName}.";
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            statusMessage = $"Error: {ex.Message}";
+            Logger.LogError(ex, "Failed to sync {Code}", instrumentCode);
+        }
+        finally
+        {
+            isRunning = false;
+            StateHasChanged();
+        }
+    }
+}
