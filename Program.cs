@@ -113,6 +113,10 @@ builder.Services.AddScoped<ISymbolService, SymbolService>();
 // Read/write access to the DuckDB market data.
 builder.Services.AddScoped<IMarketDataService, MarketDataService>();
 
+// ================= Batch sync =================
+builder.Services.AddSingleton<SyncState>();
+builder.Services.AddSingleton<BatchSyncService>();
+
 // ========================================================================
 // Build the application
 // ========================================================================

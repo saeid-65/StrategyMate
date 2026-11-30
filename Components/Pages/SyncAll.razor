@@ -1,0 +1,191 @@
+@page "/sync-all"
+@using System.Globalization
+@using StrategyMate.Services
+@inject SyncState SyncState
+@inject BatchSyncService BatchSync
+@implements IDisposable
+
+<PageTitle>Batch Sync</PageTitle>
+
+<div class="container py-4" dir="rtl">
+
+    <!-- ================= Header ================= -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+        <div>
+            <h3 class="mb-1 fw-bold">
+                <i class="bi bi-cloud-arrow-down text-primary me-2"></i>
+                Batch Sync
+            </h3>
+            <small class="text-muted">
+                Fetch daily closing prices for all active symbols and store them in DuckDB.
+            </small>
+        </div>
+
+        <div class="d-flex gap-2">
+            <button type="button"
+                    class="btn btn-primary"
+                    @onclick="StartSync"
+                    disabled="@SyncState.IsRunning">
+                @if (SyncState.IsRunning)
+                {
+                    <span class="spinner-border spinner-border-sm me-2"></span>
+                    <span>Syncing...</span>
+                }
+                else
+                {
+                    <i class="bi bi-play-fill me-1"></i>
+                    <span>Start Sync</span>
+                }
+            </button>
+
+            <button type="button"
+                    class="btn btn-outline-danger"
+                    @onclick="CancelSync"
+                    disabled="@(!SyncState.IsRunning)">
+                <i class="bi bi-x-circle me-1"></i>
+                <span>Cancel</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- ================= Progress ================= -->
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body">
+
+            <!-- Progress bar -->
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="fw-semibold">Progress</span>
+                <span class="text-muted">
+                    @SyncState.ProgressPercent.ToString("F1", CultureInfo.InvariantCulture)%
+                </span>
+            </div>
+            <div class="progress mb-3" style="height: 1.25rem;">
+                <div class="progress-bar progress-bar-striped @(SyncState.IsRunning ? "progress-bar-animated" : "")"
+                     role="progressbar"
+                     style="width: @SyncState.ProgressPercent.ToString("F1", CultureInfo.InvariantCulture)%">
+                    @SyncState.ProcessedSymbols / @SyncState.TotalSymbols
+                </div>
+            </div>
+
+            <!-- Status -->
+            @if (!string.IsNullOrEmpty(SyncState.StatusMessage))
+            {
+                <div class="alert @(SyncState.ErrorMessage is not null ? "alert-danger" : "alert-info") py-2 mb-3">
+                    @SyncState.StatusMessage
+                    @if (SyncState.ErrorMessage is not null)
+                    {
+                        <div class="small mt-1">@SyncState.ErrorMessage</div>
+                    }
+                </div>
+            }
+
+            <!-- Current symbol -->
+            @if (SyncState.IsRunning && SyncState.CurrentSymbolName is not null)
+            {
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                    <span class="text-muted small">Currently processing:</span>
+                    <span class="badge bg-primary">@SyncState.CurrentSymbolName</span>
+                    <code class="small">@SyncState.CurrentSymbolCode</code>
+                </div>
+            }
+
+            <!-- Stats -->
+            <div class="row g-3">
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small">Processed</div>
+                    <div class="fs-5 fw-bold">
+                        @SyncState.ProcessedSymbols / @SyncState.TotalSymbols
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small">Failed</div>
+                    <div class="fs-5 fw-bold @(SyncState.FailedSymbols > 0 ? "text-danger" : "")">
+                        @SyncState.FailedSymbols
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small">Records saved</div>
+                    <div class="fs-5 fw-bold">
+                        @SyncState.TotalRecordsSaved.ToString("N0", CultureInfo.InvariantCulture)
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="text-muted small">Elapsed</div>
+                    <div class="fs-5 fw-bold">@FormatElapsed(SyncState.Elapsed)</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= Failed items ================= -->
+    @if (SyncState.FailedItems.Count > 0)
+    {
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
+                <h6 class="mb-0 fw-bold text-danger">
+                    <i class="bi bi-exclamation-triangle me-1"></i>
+                    Failed symbols (@SyncState.FailedItems.Count)
+                </h6>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light sticky-top">
+                            <tr>
+                                <th>Symbol</th>
+                                <th>Instrument Code</th>
+                                <th>Error</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in SyncState.FailedItems)
+                            {
+                                <tr>
+                                    <td class="fw-semibold">@item.SymbolName</td>
+                                    <td><code class="small">@item.InstrumentCode</code></td>
+                                    <td class="text-danger small">@item.ErrorMessage</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        SyncState.StateChanged += OnStateChanged;
+    }
+
+    public void Dispose()
+    {
+        SyncState.StateChanged -= OnStateChanged;
+    }
+
+    /// <summary>
+    /// Called from a background thread. Marshal to the UI thread.
+    /// </summary>
+    private void OnStateChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void StartSync() => BatchSync.Start();
+
+    private void CancelSync() => BatchSync.Cancel();
+
+    private static string FormatElapsed(TimeSpan? elapsed)
+    {
+        if (elapsed is null) return "-";
+
+        var ts = elapsed.Value;
+        if (ts.TotalHours >= 1)
+            return $"{(int)ts.TotalHours}h {ts.Minutes}m {ts.Seconds}s";
+        if (ts.TotalMinutes >= 1)
+            return $"{ts.Minutes}m {ts.Seconds}s";
+        return $"{ts.Seconds}s";
+    }
+}
