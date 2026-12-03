@@ -83,3 +83,22 @@ BEGIN
     SET UPDATED_AT = CURRENT_TIMESTAMP
     WHERE ID = OLD.ID;
 END;
+
+-- ============================================================================
+-- Table: SYMBOL_SYNC_STATUS
+-- ============================================================================
+-- Tracks the last successful sync for each symbol so that incremental
+-- syncs can fetch only rows newer than the last stored date.
+
+CREATE TABLE IF NOT EXISTS SYMBOL_SYNC_STATUS (
+    SYMBOL_ID           INTEGER PRIMARY KEY,
+    LAST_SYNCED_DATE    TEXT,            -- yyyy-MM-dd of the newest row in DuckDB
+    LAST_SYNCED_AT      TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    LAST_RECORD_COUNT   INTEGER,
+    UPDATED_AT          TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT FK_SYNC_STATUS_SYMBOL FOREIGN KEY (SYMBOL_ID)
+        REFERENCES SYMBOLS (ID) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS IX_SYNC_STATUS_UPDATED ON SYMBOL_SYNC_STATUS (UPDATED_AT);

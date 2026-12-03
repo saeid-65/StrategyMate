@@ -190,23 +190,178 @@ public class MarketDataService : IMarketDataService
         {
             result.Add(new DailyClosingPrice
             {
-                SymbolId             = reader.GetInt64(0),
-                InstrumentCode       = reader.GetString(1),
-                TradeDate            = reader.GetDateTime(2),
-                ClosingPrice         = (decimal)reader.GetDouble(3),
+                SymbolId = reader.GetInt64(0),
+                InstrumentCode = reader.GetString(1),
+                TradeDate = reader.GetDateTime(2),
+                ClosingPrice = (decimal)reader.GetDouble(3),
                 AdjustedClosingPrice = (decimal)reader.GetDouble(4),
-                FirstPrice           = reader.IsDBNull(5)  ? null : (decimal)reader.GetDouble(5),
-                YesterdayPrice       = reader.IsDBNull(6)  ? null : (decimal)reader.GetDouble(6),
-                MinPrice             = reader.IsDBNull(7)  ? null : (decimal)reader.GetDouble(7),
-                MaxPrice             = reader.IsDBNull(8)  ? null : (decimal)reader.GetDouble(8),
-                PriceChange          = reader.IsDBNull(9)  ? null : (decimal)reader.GetDouble(9),
-                TotalTrades          = reader.IsDBNull(10) ? null : reader.GetInt64(10),
-                TotalVolume          = reader.IsDBNull(11) ? null : reader.GetInt64(11),
-                TotalValue           = reader.IsDBNull(12) ? null : (decimal)reader.GetDouble(12),
+                FirstPrice = reader.IsDBNull(5) ? null : (decimal)reader.GetDouble(5),
+                YesterdayPrice = reader.IsDBNull(6) ? null : (decimal)reader.GetDouble(6),
+                MinPrice = reader.IsDBNull(7) ? null : (decimal)reader.GetDouble(7),
+                MaxPrice = reader.IsDBNull(8) ? null : (decimal)reader.GetDouble(8),
+                PriceChange = reader.IsDBNull(9) ? null : (decimal)reader.GetDouble(9),
+                TotalTrades = reader.IsDBNull(10) ? null : reader.GetInt64(10),
+                TotalVolume = reader.IsDBNull(11) ? null : reader.GetInt64(11),
+                TotalValue = reader.IsDBNull(12) ? null : (decimal)reader.GetDouble(12),
             });
         }
 
         return result;
+    }
+
+    // ========================================================================
+    // FullReplaceAsync
+    // ========================================================================
+    public async Task FullReplaceAsync(
+        long symbolId, string instrumentCode,
+        IEnumerable<DailyClosingPrice> prices,
+        CancellationToken ct = default)
+    {
+        var list = prices as IList<DailyClosingPrice> ?? prices.ToList();
+        if (list.Count == 0) return;
+
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            await using var conn = _db.CreateConnection();
+            await using var transaction = await conn.BeginTransactionAsync(ct);
+
+            // ---- DELETE existing ----
+            await using (var del = conn.CreateCommand())
+            {
+                del.Transaction = transaction;
+                del.CommandText =
+                    "DELETE FROM daily_closing_prices WHERE symbol_id = $sid";
+                del.Parameters.Add(new DuckDBParameter("sid", symbolId));
+                await del.ExecuteNonQueryAsync(ct);
+            }
+
+            // ---- INSERT all ----
+            await InsertRowsAsync(conn, transaction, symbolId, instrumentCode, list, ct);
+
+            await transaction.CommitAsync(ct);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    // ========================================================================
+    // IncrementalSyncAsync
+    // ========================================================================
+    public async Task<int> IncrementalSyncAsync(
+        long symbolId, string instrumentCode,
+        IEnumerable<DailyClosingPrice> prices,
+        DateTime? sinceDate,
+        CancellationToken ct = default)
+    {
+        // Filter to only rows strictly newer than the last synced date.
+        var list = prices
+            .Where(p => sinceDate is null || p.TradeDate.Date > sinceDate.Value.Date)
+            .ToList();
+
+        if (list.Count == 0) return 0;
+
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            await using var conn = _db.CreateConnection();
+            await using var transaction = await conn.BeginTransactionAsync(ct);
+
+            await InsertRowsAsync(conn, transaction, symbolId, instrumentCode, list, ct);
+
+            await transaction.CommitAsync(ct);
+
+            return list.Count;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    // ========================================================================
+    // Shared insert logic
+    // ========================================================================
+    private async Task InsertRowsAsync(
+        DuckDBConnection conn,
+        System.Data.Common.DbTransaction transaction,
+        long symbolId,
+        string instrumentCode,
+        IList<DailyClosingPrice> list,
+        CancellationToken ct)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = """
+        INSERT INTO daily_closing_prices (
+            symbol_id, instrument_code, trade_date,
+            closing_price, adjusted_closing_price,
+            first_price, yesterday_price,
+            min_price, max_price, price_change,
+            total_trades, total_volume, total_value
+        ) VALUES (
+            $sid, $code, $date,
+            $closing, $adj,
+            $first, $yesterday,
+            $min, $max, $change,
+            $trades, $volume, $value
+        );
+        """;
+
+        var pSid = new DuckDBParameter("sid", DuckDBType.BigInt);
+        var pCode = new DuckDBParameter("code", DuckDBType.Varchar);
+        var pDate = new DuckDBParameter("date", DuckDBType.Date);
+        var pClosing = new DuckDBParameter("closing", DuckDBType.Double);
+        var pAdj = new DuckDBParameter("adj", DuckDBType.Double);
+        var pFirst = new DuckDBParameter("first", DuckDBType.Double);
+        var pYesterday = new DuckDBParameter("yesterday", DuckDBType.Double);
+        var pMin = new DuckDBParameter("min", DuckDBType.Double);
+        var pMax = new DuckDBParameter("max", DuckDBType.Double);
+        var pChange = new DuckDBParameter("change", DuckDBType.Double);
+        var pTrades = new DuckDBParameter("trades", DuckDBType.BigInt);
+        var pVolume = new DuckDBParameter("volume", DuckDBType.BigInt);
+        var pValue = new DuckDBParameter("value", DuckDBType.Double);
+
+        cmd.Parameters.Add(pSid);
+        cmd.Parameters.Add(pCode);
+        cmd.Parameters.Add(pDate);
+        cmd.Parameters.Add(pClosing);
+        cmd.Parameters.Add(pAdj);
+        cmd.Parameters.Add(pFirst);
+        cmd.Parameters.Add(pYesterday);
+        cmd.Parameters.Add(pMin);
+        cmd.Parameters.Add(pMax);
+        cmd.Parameters.Add(pChange);
+        cmd.Parameters.Add(pTrades);
+        cmd.Parameters.Add(pVolume);
+        cmd.Parameters.Add(pValue);
+
+        foreach (var p in list)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            pSid.Value = symbolId;
+            pCode.Value = instrumentCode;
+            pDate.Value = p.TradeDate.Date;
+            pClosing.Value = (double)p.ClosingPrice;
+            pAdj.Value = (double)p.AdjustedClosingPrice;
+            pFirst.Value = p.FirstPrice is null ? (object)DBNull.Value : (double)p.FirstPrice.Value;
+            pYesterday.Value = p.YesterdayPrice is null ? (object)DBNull.Value : (double)p.YesterdayPrice.Value;
+            pMin.Value = p.MinPrice is null ? (object)DBNull.Value : (double)p.MinPrice.Value;
+            pMax.Value = p.MaxPrice is null ? (object)DBNull.Value : (double)p.MaxPrice.Value;
+            pChange.Value = p.PriceChange is null ? (object)DBNull.Value : (double)p.PriceChange.Value;
+            pTrades.Value = p.TotalTrades is null ? (object)DBNull.Value : p.TotalTrades.Value;
+            pVolume.Value = p.TotalVolume is null ? (object)DBNull.Value : p.TotalVolume.Value;
+            pValue.Value = p.TotalValue is null ? (object)DBNull.Value : (double)p.TotalValue.Value;
+
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+
+        _logger.LogInformation(
+            "Inserted {Count} rows for {Code} (ID={Id})",
+            list.Count, instrumentCode, symbolId);
     }
 
     // ========================================================================

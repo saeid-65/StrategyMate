@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using StrategyMate.Data;
 using StrategyMate.Models;
@@ -8,6 +9,13 @@ namespace StrategyMate.Services;
 /// Orchestrates a batch synchronization of daily closing prices for all
 /// active symbols. Runs in the background and reports progress via
 /// <see cref="SyncState"/>. Only one batch may run at a time.
+///
+/// For each symbol, the service:
+///   1. Reads the previous sync status from SQLite.
+///   2. If never synced → full replace.
+///   3. Otherwise → incremental insert (only rows newer than the last
+///      synced date).
+///   4. Updates the sync status after a successful write.
 /// </summary>
 public class BatchSyncService
 {
@@ -78,13 +86,17 @@ public class BatchSyncService
     // ========================================================================
     // Background worker
     // ========================================================================
+
     private async Task RunAsync(CancellationToken ct)
     {
         try
         {
+            // Resolve scoped services in a fresh scope (typed HttpClient,
+            // MarketDataService, SyncStatusService, etc.).
             using var scope = _scopeFactory.CreateScope();
             var tsetmc = scope.ServiceProvider.GetRequiredService<ITsetmcService>();
             var marketData = scope.ServiceProvider.GetRequiredService<IMarketDataService>();
+            var syncStatus = scope.ServiceProvider.GetRequiredService<ISyncStatusService>();
 
             // ---- 1. Load active symbols from SQLite ----
             List<Symbol> symbols;
@@ -115,26 +127,82 @@ public class BatchSyncService
 
                 try
                 {
+                    // ---- 2a. Look up the previous sync status ----
+                    var existingStatus = await syncStatus.GetAsync(symbol.Id);
+                    var lastSyncedDate = existingStatus?.LastSyncedDate;
+
+                    // ---- 2b. Fetch the latest data from TSETMC ----
                     var prices = await tsetmc.GetClosingPricesAsync(symbol.InstrumentCode);
 
-                    if (prices is { Count: > 0 })
-                    {
-                        foreach (var p in prices)
-                        {
-                            p.SymbolId = symbol.Id;
-                        }
-
-                        await marketData.UpsertPricesAsync(
-                            symbol.Id, symbol.InstrumentCode, prices, ct);
-
-                        _state.TotalRecordsSaved += prices.Count;
-                    }
-                    else
+                    if (prices is not { Count: > 0 })
                     {
                         _logger.LogWarning(
                             "No data returned for {Code} ({Name}).",
                             symbol.InstrumentCode, symbol.SymbolName);
+
+                        // Still mark as processed, but don't update sync status.
+                        _state.ProcessedSymbols++;
+                        _state.NotifyStateChanged();
+                        continue;
                     }
+
+                    // Fill in SymbolId (DuckDB FK to SQLite SYMBOLS.ID).
+                    foreach (var p in prices)
+                    {
+                        p.SymbolId = symbol.Id;
+                    }
+
+                    // ---- 2c. Decide mode: full or incremental ----
+                    int insertedCount;
+                    bool usedIncremental;
+
+                    if (lastSyncedDate is null)
+                    {
+                        // First time → full replace.
+                        _state.StatusMessage =
+                            $"Full sync for {symbol.SymbolName}...";
+                        _state.NotifyStateChanged();
+
+                        await marketData.FullReplaceAsync(
+                            symbol.Id, symbol.InstrumentCode, prices, ct);
+
+                        insertedCount = prices.Count;
+                        usedIncremental = false;
+                    }
+                    else
+                    {
+                        // Incremental sync.
+                        var since = DateTime.ParseExact(
+                            lastSyncedDate,
+                            "yyyy-MM-dd",
+                            CultureInfo.InvariantCulture);
+
+                        _state.StatusMessage =
+                            $"Incremental sync for {symbol.SymbolName} " +
+                            $"(newer than {since:yyyy-MM-dd})...";
+                        _state.NotifyStateChanged();
+
+                        insertedCount = await marketData.IncrementalSyncAsync(
+                            symbol.Id, symbol.InstrumentCode, prices, since, ct);
+
+                        usedIncremental = true;
+                    }
+
+                    // ---- 2d. Update the sync status in SQLite ----
+                    var newestDate = prices.Max(p => p.TradeDate.Date);
+                    var storedCount = await marketData.CountAsync(symbol.InstrumentCode);
+
+                    await syncStatus.UpdateAsync(
+                        symbol.Id,
+                        newestDate.ToString("yyyy-MM-dd"),
+                        storedCount);
+
+                    _state.TotalRecordsSaved += insertedCount;
+
+                    _logger.LogInformation(
+                        "{Mode} sync for {Code}: fetched={Fetched}, inserted={Inserted}",
+                        usedIncremental ? "Incremental" : "Full",
+                        symbol.InstrumentCode, prices.Count, insertedCount);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -143,13 +211,12 @@ public class BatchSyncService
                 }
                 catch (TaskCanceledException ex)
                 {
-                    // HTTP timeout (HttpClient.Timeout elapsed). Not a user
-                    // cancellation — treat as a per-symbol failure and continue.
+                    // HTTP timeout. Treat as a per-symbol failure and continue.
                     _state.FailedSymbols++;
                     _state.FailedItems.Add(new FailedSymbol(
                         symbol.InstrumentCode,
                         symbol.SymbolName,
-                        $"HTTP timeout after 30s"));
+                        "HTTP timeout"));
 
                     _logger.LogWarning(ex,
                         "Timeout fetching {Code} ({Name}); skipping.",
@@ -172,6 +239,7 @@ public class BatchSyncService
                 _state.ProcessedSymbols++;
                 _state.NotifyStateChanged();
 
+                // Throttle between requests.
                 if (_state.ProcessedSymbols < _state.TotalSymbols)
                 {
                     await Task.Delay(DelayBetweenRequests, ct);

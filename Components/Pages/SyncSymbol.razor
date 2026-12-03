@@ -1,10 +1,12 @@
 @page "/sync-symbol"
+@using System.Globalization
 @using Microsoft.EntityFrameworkCore
 @using StrategyMate.Data
 @using StrategyMate.Models
 @using StrategyMate.Services
 @inject IDbContextFactory<AppDbContext> DbContextFactory
 @inject IMarketDataService MarketData
+@inject ISyncStatusService SyncStatus
 @inject ITsetmcService TsetmcService
 @inject ILogger<SyncSymbol> Logger
 
@@ -31,11 +33,17 @@
                     <label class="form-label small text-muted" for="instrumentCode">
                         Instrument Code (insCode)
                     </label>
-                    <input id="instrumentCode" class="form-control" placeholder="e.g. 19040514831923530"
-                           @bind="instrumentCode" disabled="@isRunning" />
+                    <input id="instrumentCode"
+                           class="form-control"
+                           placeholder="e.g. 19040514831923530"
+                           @bind="instrumentCode"
+                           disabled="@isRunning" />
                 </div>
                 <div class="col-md-4">
-                    <button class="btn btn-primary w-100" @onclick="SyncAsync" disabled="@isRunning">
+                    <button class="btn btn-primary w-100"
+                            type="button"
+                            @onclick="SyncAsync"
+                            disabled="@isRunning">
                         @if (isRunning)
                         {
                             <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
@@ -48,6 +56,73 @@
                         }
                     </button>
                 </div>
+            </div>
+
+            <!-- Sync mode selector -->
+            <hr class="my-3" />
+            <div class="row g-3 align-items-center">
+                <div class="col-md-6">
+                    <label class="form-label small text-muted d-block mb-1">Sync mode</label>
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input"
+                               type="radio"
+                               name="syncMode"
+                               id="modeIncremental"
+                               value="incremental"
+                               @onchange="@(() => syncMode = "incremental")"
+                               checked="@(syncMode == "incremental")"
+                               disabled="@isRunning" />
+                        <label class="form-check-label" for="modeIncremental">
+                            Incremental
+                            <small class="text-muted">(only new rows)</small>
+                        </label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                        <input class="form-check-input"
+                               type="radio"
+                               name="syncMode"
+                               id="modeFull"
+                               value="full"
+                               @onchange="@(() => syncMode = "full")"
+                               checked="@(syncMode == "full")"
+                               disabled="@isRunning" />
+                        <label class="form-check-label" for="modeFull">
+                            Full replace
+                            <small class="text-muted">(delete all, then re-insert)</small>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Last sync status -->
+                @if (lastSyncStatus is not null)
+                {
+                    <div class="col-md-6">
+                        <div class="small text-muted">
+                            <i class="bi bi-clock-history me-1"></i>
+                            Last synced:
+                            @if (!string.IsNullOrEmpty(lastSyncStatus.LastSyncedDate))
+                            {
+                                <strong>@lastSyncStatus.LastSyncedDate</strong>
+                            }
+                            else
+                            {
+                                <span>never</span>
+                            }
+                            @if (lastSyncStatus.LastSyncedAt != default)
+                            {
+                                <span class="ms-2">
+                                    (@lastSyncStatus.LastSyncedAt.ToString("yyyy-MM-dd HH:mm"))
+                                </span>
+                            }
+                            @if (lastSyncStatus.LastRecordCount is not null)
+                            {
+                                <span class="ms-2">
+                                    — @lastSyncStatus.LastRecordCount records
+                                </span>
+                            }
+                        </div>
+                    </div>
+                }
             </div>
         </div>
     </div>
@@ -70,16 +145,20 @@
             </div>
             <div class="card-body">
                 <div class="row g-3">
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <div class="text-muted small">Symbol</div>
                         <div class="fs-5 fw-bold">@summary.SymbolName</div>
                     </div>
-                    <div class="col-md-4">
-                        <div class="text-muted small">Records fetched</div>
+                    <div class="col-md-3">
+                        <div class="text-muted small">Fetched from API</div>
                         <div class="fs-5 fw-bold">@summary.FetchedCount</div>
                     </div>
-                    <div class="col-md-4">
-                        <div class="text-muted small">Records in DB (total)</div>
+                    <div class="col-md-3">
+                        <div class="text-muted small">New rows inserted</div>
+                        <div class="fs-5 fw-bold text-success">@summary.InsertedCount</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="text-muted small">Total in DB</div>
                         <div class="fs-5 fw-bold">@summary.StoredCount</div>
                     </div>
                 </div>
@@ -88,11 +167,11 @@
                     <hr />
                     <div class="row g-3">
                         <div class="col-md-6">
-                            <div class="text-muted small">First date</div>
+                            <div class="text-muted small">API first date</div>
                             <div>@summary.FirstDate.ToString("yyyy-MM-dd")</div>
                         </div>
                         <div class="col-md-6">
-                            <div class="text-muted small">Last date</div>
+                            <div class="text-muted small">API last date</div>
                             <div>@summary.LastDate.ToString("yyyy-MM-dd")</div>
                         </div>
                     </div>
@@ -103,19 +182,27 @@
 </div>
 
 @code {
+    // ================= Input state =================
     private string instrumentCode = string.Empty;
+    private string syncMode = "incremental";   // "incremental" | "full"
+
+    // ================= Runtime state =================
     private bool isRunning;
     private bool isError;
     private string? statusMessage;
     private SyncSummary? summary;
+    private SymbolSyncStatusDto? lastSyncStatus;
 
+    // ================= Result DTO =================
     private record SyncSummary(
         string SymbolName,
         int FetchedCount,
+        int InsertedCount,
         long StoredCount,
         DateTime FirstDate,
         DateTime LastDate);
 
+    // ================= Main action =================
     private async Task SyncAsync()
     {
         if (string.IsNullOrWhiteSpace(instrumentCode))
@@ -133,7 +220,7 @@
 
         try
         {
-            // 1. Look up the symbol in SQLite.
+            // ---- 1. Look up the symbol in SQLite ----
             await using var db = await DbContextFactory.CreateDbContextAsync();
             var symbol = await db.Symbols
                 .AsNoTracking()
@@ -146,11 +233,16 @@
                 return;
             }
 
-            // 2. Fetch from TSETMC.
+            // ---- 2. Fetch the current sync status from SQLite ----
+            var existingStatus = await SyncStatus.GetAsync(symbol.Id);
+            lastSyncStatus = existingStatus;
+            StateHasChanged();
+
+            // ---- 3. Fetch from TSETMC ----
             statusMessage = $"Fetching data for {symbol.SymbolName}...";
             StateHasChanged();
 
-            var prices = await TsetmcService.GetClosingPricesAsync(instrumentCode);
+            var prices = await TsetmcService.GetClosingPricesAsync(symbol.InstrumentCode);
 
             if (prices.Count == 0)
             {
@@ -159,28 +251,94 @@
                 return;
             }
 
-            // 3. Fill in SymbolId.
+            // Fill in SymbolId (DuckDB FK to SQLite SYMBOLS.ID).
             foreach (var p in prices)
             {
                 p.SymbolId = symbol.Id;
             }
 
-            // 4. Store in DuckDB.
-            statusMessage = $"Storing {prices.Count} records in DuckDB...";
-            StateHasChanged();
+            // ---- 4. Decide sync mode ----
+            // If the user chose "incremental" AND we have a previous sync,
+            // do an incremental insert. Otherwise, full replace.
+            bool useIncremental =
+                syncMode == "incremental" &&
+                existingStatus?.LastSyncedDate is not null;
 
-            await MarketData.UpsertPricesAsync(symbol.Id, instrumentCode, prices, default);
+            int insertedCount;
+            DateTime? sinceDate = null;
 
-            var storedCount = await MarketData.CountAsync(instrumentCode);
+            if (useIncremental)
+            {
+                sinceDate = DateTime.ParseExact(
+                    existingStatus!.LastSyncedDate!,
+                    "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture);
 
+                statusMessage =
+                    $"Incremental sync (newer than {sinceDate:yyyy-MM-dd})...";
+                StateHasChanged();
+
+                insertedCount = await MarketData.IncrementalSyncAsync(
+                    symbol.Id, symbol.InstrumentCode, prices, sinceDate, default);
+            }
+            else
+            {
+                statusMessage = "Full replace (delete all, then re-insert)...";
+                StateHasChanged();
+
+                await MarketData.FullReplaceAsync(
+                    symbol.Id, symbol.InstrumentCode, prices, default);
+
+                insertedCount = prices.Count;
+            }
+
+            // ---- 5. Read back the total row count ----
+            var storedCount = await MarketData.CountAsync(symbol.InstrumentCode);
+
+            // ---- 6. Update the sync status in SQLite ----
+            var newestDate = prices.Max(p => p.TradeDate.Date);
+            await SyncStatus.UpdateAsync(
+                symbol.Id,
+                newestDate.ToString("yyyy-MM-dd"),
+                storedCount);
+
+            // ---- 7. Build the result summary ----
             summary = new SyncSummary(
                 symbol.SymbolName,
                 prices.Count,
+                insertedCount,
                 storedCount,
                 prices.Min(p => p.TradeDate),
                 prices.Max(p => p.TradeDate));
 
-            statusMessage = $"Successfully synced {prices.Count} records for {symbol.SymbolName}.";
+            // ---- 8. Status message ----
+            if (useIncremental && insertedCount == 0)
+            {
+                statusMessage =
+                    $"Already up to date ({symbol.SymbolName}). " +
+                    $"No new rows since {sinceDate:yyyy-MM-dd}.";
+            }
+            else if (useIncremental)
+            {
+                statusMessage =
+                    $"Incremental sync completed for {symbol.SymbolName}: " +
+                    $"{insertedCount} new rows inserted.";
+            }
+            else
+            {
+                statusMessage =
+                    $"Full sync completed for {symbol.SymbolName}: " +
+                    $"{insertedCount} rows stored.";
+            }
+
+            // Refresh the displayed "last synced" info.
+            lastSyncStatus = await SyncStatus.GetAsync(symbol.Id);
+        }
+        catch (TaskCanceledException ex)
+        {
+            isError = true;
+            statusMessage = "The request to TSETMC timed out. Please try again.";
+            Logger.LogWarning(ex, "Timeout while syncing {Code}", instrumentCode);
         }
         catch (Exception ex)
         {

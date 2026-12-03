@@ -12,7 +12,7 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 // ========================================================================
-// SQLite database (reference data: symbols, industry groups, sub-groups)
+// SQLite database (reference data + sync status)
 // ========================================================================
 // The SQLite file and its schema are managed manually by the developer.
 // See Data/sqlite-schema.sql.
@@ -92,6 +92,9 @@ builder.Services.AddSingleton(new MarketDbContext(duckPath));
 // ========================================================================
 // Typed HttpClient for the TSETMC public API. The client is configured
 // once here so callers don't need to manage User-Agent or timeouts.
+//
+// The timeout is 90 seconds because the API occasionally takes a long
+// time to return symbols with very long histories.
 builder.Services.AddHttpClient<ITsetmcService, TsetmcService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(90);
@@ -113,7 +116,12 @@ builder.Services.AddScoped<ISymbolService, SymbolService>();
 // Read/write access to the DuckDB market data.
 builder.Services.AddScoped<IMarketDataService, MarketDataService>();
 
-// ================= Batch sync =================
+// Per-symbol sync status (in SQLite).
+builder.Services.AddScoped<ISyncStatusService, SyncStatusService>();
+
+// ========================================================================
+// Batch sync (singletons — shared across the whole application)
+// ========================================================================
 builder.Services.AddSingleton<SyncState>();
 builder.Services.AddSingleton<BatchSyncService>();
 

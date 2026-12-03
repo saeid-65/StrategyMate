@@ -10,6 +10,7 @@ public class AppDbContext : DbContext
     public DbSet<IndustryGroup> IndustryGroups { get; set; }
     public DbSet<IndustrySubGroup> IndustrySubGroups { get; set; }
     public DbSet<Symbol> Symbols { get; set; }
+    public DbSet<SymbolSyncStatus> SymbolSyncStatuses { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -49,6 +50,16 @@ public class AppDbContext : DbContext
                   .WithMany(sg => sg.Symbols)
                   .HasForeignKey(e => e.SubGroupId)
                   .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<SymbolSyncStatus>(entity =>
+        {
+            entity.HasKey(e => e.SymbolId);
+
+            entity.HasOne(e => e.Symbol)
+                .WithOne()
+                .HasForeignKey<SymbolSyncStatus>(e => e.SymbolId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
