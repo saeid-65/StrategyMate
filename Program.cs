@@ -94,7 +94,7 @@ builder.Services.AddSingleton(new MarketDbContext(duckPath));
 // once here so callers don't need to manage User-Agent or timeouts.
 builder.Services.AddHttpClient<ITsetmcService, TsetmcService>(client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(30);
+    client.Timeout = TimeSpan.FromSeconds(90);
 
     // The TSETMC API rejects requests without a browser-like User-Agent.
     client.DefaultRequestHeaders.Add("User-Agent",

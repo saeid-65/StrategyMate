@@ -78,13 +78,10 @@ public class BatchSyncService
     // ========================================================================
     // Background worker
     // ========================================================================
-
     private async Task RunAsync(CancellationToken ct)
     {
         try
         {
-            // Resolve scoped services in a fresh scope (typed HttpClient,
-            // MarketDataService, etc.).
             using var scope = _scopeFactory.CreateScope();
             var tsetmc = scope.ServiceProvider.GetRequiredService<ITsetmcService>();
             var marketData = scope.ServiceProvider.GetRequiredService<IMarketDataService>();
@@ -139,13 +136,28 @@ public class BatchSyncService
                             symbol.InstrumentCode, symbol.SymbolName);
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
-                    // Propagate to the outer catch so we can report cancellation.
+                    // User clicked Cancel — propagate to the outer catch.
                     throw;
+                }
+                catch (TaskCanceledException ex)
+                {
+                    // HTTP timeout (HttpClient.Timeout elapsed). Not a user
+                    // cancellation — treat as a per-symbol failure and continue.
+                    _state.FailedSymbols++;
+                    _state.FailedItems.Add(new FailedSymbol(
+                        symbol.InstrumentCode,
+                        symbol.SymbolName,
+                        $"HTTP timeout after 30s"));
+
+                    _logger.LogWarning(ex,
+                        "Timeout fetching {Code} ({Name}); skipping.",
+                        symbol.InstrumentCode, symbol.SymbolName);
                 }
                 catch (Exception ex)
                 {
+                    // Any other error — per-symbol failure, continue.
                     _state.FailedSymbols++;
                     _state.FailedItems.Add(new FailedSymbol(
                         symbol.InstrumentCode,
@@ -160,7 +172,6 @@ public class BatchSyncService
                 _state.ProcessedSymbols++;
                 _state.NotifyStateChanged();
 
-                // Throttle between requests.
                 if (_state.ProcessedSymbols < _state.TotalSymbols)
                 {
                     await Task.Delay(DelayBetweenRequests, ct);
@@ -172,7 +183,7 @@ public class BatchSyncService
         catch (OperationCanceledException)
         {
             _state.StatusMessage = "Cancelled by user.";
-            _logger.LogWarning("Batch sync was cancelled.");
+            _logger.LogWarning("Batch sync was cancelled by user.");
         }
         catch (Exception ex)
         {
