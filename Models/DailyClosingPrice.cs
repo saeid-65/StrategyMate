@@ -16,14 +16,14 @@ public class DailyClosingPrice
     /// <summary>Trading date (Gregorian).</summary>
     public DateTime TradeDate { get; set; }
 
-    public decimal ClosingPrice { get; set; }
-    public decimal AdjustedClosingPrice { get; set; }
-    public decimal? FirstPrice { get; set; }
-    public decimal? YesterdayPrice { get; set; }
-    public decimal? MinPrice { get; set; }
-    public decimal? MaxPrice { get; set; }
-    public decimal? PriceChange { get; set; }
+    public double ClosingPrice { get; set; }
+    public double AdjustedClosingPrice { get; set; }
+    public double? FirstPrice { get; set; }
+    public double? YesterdayPrice { get; set; }
+    public double? MinPrice { get; set; }
+    public double? MaxPrice { get; set; }
+    public double? PriceChange { get; set; }
     public long? TotalTrades { get; set; }
     public long? TotalVolume { get; set; }
-    public decimal? TotalValue { get; set; }
+    public double? TotalValue { get; set; }
 }

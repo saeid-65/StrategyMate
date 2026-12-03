@@ -72,13 +72,13 @@ public class TsetmcService : ITsetmcService
     private sealed class TsetmcRow
     {
         [JsonPropertyName("dEven")]         public int DEven { get; set; }
-        [JsonPropertyName("pClosing")]      public decimal PClosing { get; set; }
-        [JsonPropertyName("pDrCotVal")]     public decimal PDrCotVal { get; set; }
-        [JsonPropertyName("priceFirst")]    public decimal? PriceFirst { get; set; }
-        [JsonPropertyName("priceYesterday")] public decimal? PriceYesterday { get; set; }
-        [JsonPropertyName("priceMin")]      public decimal? PriceMin { get; set; }
-        [JsonPropertyName("priceMax")]      public decimal? PriceMax { get; set; }
-        [JsonPropertyName("priceChange")]   public decimal? PriceChange { get; set; }
+        [JsonPropertyName("pClosing")]      public double PClosing { get; set; }
+        [JsonPropertyName("pDrCotVal")]     public double PDrCotVal { get; set; }
+        [JsonPropertyName("priceFirst")]    public double? PriceFirst { get; set; }
+        [JsonPropertyName("priceYesterday")] public double? PriceYesterday { get; set; }
+        [JsonPropertyName("priceMin")]      public double? PriceMin { get; set; }
+        [JsonPropertyName("priceMax")]      public double? PriceMax { get; set; }
+        [JsonPropertyName("priceChange")]   public double? PriceChange { get; set; }
 
         // These are the ones that sometimes arrive as floating point.
         [JsonPropertyName("zTotTran")]
@@ -89,6 +89,6 @@ public class TsetmcService : ITsetmcService
         [JsonConverter(typeof(NullableLongConverter))]
         public long? QTotTran5J { get; set; }
 
-        [JsonPropertyName("qTotCap")]       public decimal? QTotCap { get; set; }
+        [JsonPropertyName("qTotCap")]       public double? QTotCap { get; set; }
     }
 }
