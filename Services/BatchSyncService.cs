@@ -128,7 +128,7 @@ public class BatchSyncService
                         }
 
                         await marketData.UpsertPricesAsync(
-                            symbol.Id, symbol.InstrumentCode, prices);
+                            symbol.Id, symbol.InstrumentCode, prices, ct);
 
                         _state.TotalRecordsSaved += prices.Count;
                     }

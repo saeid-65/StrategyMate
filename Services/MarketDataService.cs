@@ -27,32 +27,47 @@ public class MarketDataService : IMarketDataService
     }
 
 
-    // ========================================================================
-    // UpsertPricesAsync
-    // ========================================================================
     public async Task UpsertPricesAsync(
-     long symbolId, string instrumentCode, IEnumerable<DailyClosingPrice> prices)
+    long symbolId,
+    string instrumentCode,
+    IEnumerable<DailyClosingPrice> prices,
+    CancellationToken ct = default)
     {
-        var list = prices.ToList();
+        var list = prices as IList<DailyClosingPrice> ?? prices.ToList();
         if (list.Count == 0) return;
 
-        await _writeLock.WaitAsync();
+        // DuckDB is single-writer. Serialize write operations to avoid
+        // "database is locked" errors when multiple requests arrive
+        // concurrently (e.g., user clicks Batch Sync twice).
+        await _writeLock.WaitAsync(ct);
         try
         {
             await using var conn = _db.CreateConnection();
 
-            // Step 1: delete existing rows
+            // =================================================================
+            // Wrap the entire operation in a single transaction.
+            // Without this, each INSERT commits on its own, which is
+            // extremely slow for DuckDB (the transaction overhead per row
+            // dominates). With one transaction, we get near-bulk-insert
+            // performance even though we still execute row-by-row.
+            // =================================================================
+            await using var transaction = await conn.BeginTransactionAsync(ct);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+
+            // ---- Step 1: delete existing rows for this symbol ----
             await using (var del = conn.CreateCommand())
             {
+                del.Transaction = transaction;
                 del.CommandText =
                     "DELETE FROM daily_closing_prices WHERE symbol_id = $sid";
-                del.Parameters.Add(
-                    new DuckDBParameter("sid", symbolId));
-                await del.ExecuteNonQueryAsync();
+                del.Parameters.Add(new DuckDBParameter("sid", symbolId));
+                await del.ExecuteNonQueryAsync(ct);
             }
 
-            // Step 2: insert new rows
+            // ---- Step 2: insert new rows using a prepared statement ----
             await using var cmd = conn.CreateCommand();
+            cmd.Transaction = transaction;
             cmd.CommandText = """
             INSERT INTO daily_closing_prices (
                 symbol_id, instrument_code, trade_date,
@@ -69,8 +84,8 @@ public class MarketDataService : IMarketDataService
             );
             """;
 
-            // Build parameters with names WITHOUT '$'.
-            // DuckDB.NET matches them to the '$name' placeholders in the SQL.
+            // Build parameter objects once and reuse them across all rows.
+            // Names are given WITHOUT the leading '$'.
             var pSid = new DuckDBParameter("sid", DuckDBType.BigInt);
             var pCode = new DuckDBParameter("code", DuckDBType.Varchar);
             var pDate = new DuckDBParameter("date", DuckDBType.Date);
@@ -99,8 +114,11 @@ public class MarketDataService : IMarketDataService
             cmd.Parameters.Add(pVolume);
             cmd.Parameters.Add(pValue);
 
+            // ---- Step 3: loop and insert ----
             foreach (var p in list)
             {
+                ct.ThrowIfCancellationRequested();
+
                 pSid.Value = symbolId;
                 pCode.Value = instrumentCode;
                 pDate.Value = p.TradeDate.Date;
@@ -115,19 +133,33 @@ public class MarketDataService : IMarketDataService
                 pVolume.Value = p.TotalVolume is null ? (object)DBNull.Value : p.TotalVolume.Value;
                 pValue.Value = p.TotalValue is null ? (object)DBNull.Value : (double)p.TotalValue.Value;
 
-                await cmd.ExecuteNonQueryAsync();
+                await cmd.ExecuteNonQueryAsync(ct);
             }
 
+            // ---- Step 4: commit ----
+            // A single commit at the end is what makes this fast.
+            await transaction.CommitAsync(ct);
+
+            sw.Stop();
+
             _logger.LogInformation(
-                "Upserted {Count} prices for {Code} (ID={Id})",
-                list.Count, instrumentCode, symbolId);
+                "Upserted {Count} prices for {Code} (ID={Id}) in {Ms} ms",
+                list.Count, instrumentCode, symbolId, sw.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            // The transaction is disposed automatically on exception,
+            // which rolls back. We just log the failure here.
+            _logger.LogError(ex,
+                "Failed to upsert prices for {Code} (ID={Id})",
+                instrumentCode, symbolId);
+            throw;
         }
         finally
         {
             _writeLock.Release();
         }
     }
-
 
     // ========================================================================
     // GetPricesAsync

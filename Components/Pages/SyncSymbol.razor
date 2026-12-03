@@ -31,16 +31,11 @@
                     <label class="form-label small text-muted" for="instrumentCode">
                         Instrument Code (insCode)
                     </label>
-                    <input id="instrumentCode"
-                           class="form-control"
-                           placeholder="e.g. 19040514831923530"
-                           @bind="instrumentCode"
-                           disabled="@isRunning" />
+                    <input id="instrumentCode" class="form-control" placeholder="e.g. 19040514831923530"
+                           @bind="instrumentCode" disabled="@isRunning" />
                 </div>
                 <div class="col-md-4">
-                    <button class="btn btn-primary w-100"
-                            @onclick="SyncAsync"
-                            disabled="@isRunning">
+                    <button class="btn btn-primary w-100" @onclick="SyncAsync" disabled="@isRunning">
                         @if (isRunning)
                         {
                             <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
@@ -174,7 +169,7 @@
             statusMessage = $"Storing {prices.Count} records in DuckDB...";
             StateHasChanged();
 
-            await MarketData.UpsertPricesAsync(symbol.Id, instrumentCode, prices);
+            await MarketData.UpsertPricesAsync(symbol.Id, instrumentCode, prices, default);
 
             var storedCount = await MarketData.CountAsync(instrumentCode);
 
