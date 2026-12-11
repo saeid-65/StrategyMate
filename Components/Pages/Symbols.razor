@@ -62,10 +62,13 @@
                                 <th>Instrument Code</th>
                                 <th>Group</th>
                                 <th>Sub-Group</th>
+                                <th class="text-center" style="width: 220px;">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
-                            @{ var rowNumber = 0; }
+                            @{
+                                var rowNumber = 0;
+                            }
                             @foreach (var s in symbols)
                             {
                                 rowNumber++;
@@ -101,6 +104,22 @@
                                         {
                                             <span class="text-muted small">—</span>
                                         }
+                                    </td>
+                                    <td class="text-center">
+                                        <div class="d-flex gap-1 justify-content-center">
+                                            <a href="/symbol-chart/@s.InstrumentCode"
+                                               class="btn btn-sm btn-outline-primary"
+                                               title="View chart">
+                                                <i class="bi bi-graph-up me-1"></i>
+                                                Chart
+                                            </a>
+                                            <a href="/closing-prices/@s.InstrumentCode"
+                                               class="btn btn-sm btn-outline-secondary"
+                                               title="View closing prices">
+                                                <i class="bi bi-table me-1"></i>
+                                                Price
+                                            </a>
+                                        </div>
                                     </td>
                                 </tr>
                             }

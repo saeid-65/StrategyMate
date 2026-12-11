@@ -1,0 +1,84 @@
+@page "/symbol-chart/{InstrumentCode}"
+@using StrategyMate.Models
+@using StrategyMate.Services
+@inject IMarketDataService MarketData
+@inject ISymbolService SymbolService
+@inject ILogger<SymbolChart> Logger
+
+<PageTitle>Price Chart</PageTitle>
+
+<div class="container-fluid py-4" dir="rtl">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h3 class="mb-1 fw-bold">
+                <i class="bi bi-graph-up text-primary me-2"></i>
+                @(symbol?.SymbolName ?? InstrumentCode)
+            </h3>
+            <small class="text-muted">Closing Price History</small>
+        </div>
+        <a href="/symbols" class="btn btn-outline-secondary">
+            <i class="bi bi-arrow-right me-1"></i> Back to Symbols
+        </a>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" role="status"></div>
+            <div class="mt-3 text-muted">Loading chart data...</div>
+        </div>
+    }
+    else if (errorMessage is not null)
+    {
+        <div class="alert alert-danger">@errorMessage</div>
+    }
+    else if (prices is null || prices.Count == 0)
+    {
+        <div class="alert alert-info">No price data available for this symbol.</div>
+    }
+    else
+    {
+        <div class="card border-0 shadow-sm">
+            <div class="card-body">
+                <ApexChart TItem="DailyClosingPrice" Title="Closing Price" Options="chartOptions" Height="500">
+                    <ApexPointSeries TItem="DailyClosingPrice" Items="prices" Name="Close" SeriesType="SeriesType.Line"
+                                     XValue="e => e.TradeDate" YValue="e => (decimal)e.AdjustedClosingPrice" />
+                </ApexChart>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public string InstrumentCode { get; set; } = string.Empty;
+
+    private Symbol? symbol;
+    private List<DailyClosingPrice>? prices;
+    private bool isLoading = true;
+    private string? errorMessage;
+
+    // Each chart instance must have its own options object.
+    private ApexChartOptions<DailyClosingPrice> chartOptions = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        isLoading = true;
+        errorMessage = null;
+
+        try
+        {
+            symbol = await SymbolService.GetSymbolAsync(InstrumentCode);
+            prices = await MarketData.GetPricesAsync(InstrumentCode);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            Logger.LogError(ex, "Failed to load chart data for {Code}", InstrumentCode);
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+}

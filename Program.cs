@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using StrategyMate.Components;
 using StrategyMate.Data;
 using StrategyMate.Services;
+using ApexCharts;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -118,6 +119,8 @@ builder.Services.AddScoped<IMarketDataService, MarketDataService>();
 
 // Per-symbol sync status (in SQLite).
 builder.Services.AddScoped<ISyncStatusService, SyncStatusService>();
+
+builder.Services.AddApexCharts();
 
 // ========================================================================
 // Batch sync (singletons — shared across the whole application)
