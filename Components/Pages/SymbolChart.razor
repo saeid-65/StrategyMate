@@ -1,5 +1,4 @@
 @page "/symbol-chart/{InstrumentCode}"
-@using System.Globalization
 @using StrategyMate.Helpers
 @using StrategyMate.Models
 @using StrategyMate.Services
@@ -11,7 +10,6 @@
 
 <div class="container-fluid py-4" dir="rtl">
 
-    <!-- ================= Header ================= -->
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
             <h3 class="mb-1 fw-bold">
@@ -38,7 +36,6 @@
         </div>
     </div>
 
-    <!-- ================= States ================= -->
     @if (isLoading)
     {
         <div class="text-center py-5">
@@ -63,9 +60,15 @@
     {
         <div class="card border-0 shadow-sm">
             <div class="card-body">
-                <ApexChart TItem="DailyClosingPrice" Title="Adjusted Closing Price" Options="chartOptions" Height="550">
-                    <ApexPointSeries TItem="DailyClosingPrice" Items="tradingDays" Name="Adjusted Close"
-                                     SeriesType="SeriesType.Line" XValue="e => e.TradeDate"
+                <ApexChart TItem="DailyClosingPrice"
+                           Title="Adjusted Closing Price"
+                           Options="chartOptions"
+                           Height="550">
+                    <ApexPointSeries TItem="DailyClosingPrice"
+                                     Items="tradingDays"
+                                     Name="Adjusted Close"
+                                     SeriesType="SeriesType.Line"
+                                     XValue="@(e => e.TradeDate.ToPersianDate())"
                                      YValue="e => (decimal)(e.FullyAdjustedClose ?? e.AdjustedClosingPrice)" />
                 </ApexChart>
             </div>
@@ -95,8 +98,6 @@
             symbol = await SymbolService.GetSymbolAsync(InstrumentCode);
             prices = await MarketData.GetPricesAsync(InstrumentCode);
 
-            // Filter out zero-volume days (trading halts, holidays, etc.)
-            // to keep the chart continuous like professional brokerage charts.
             tradingDays = prices
                 .Where(p => (p.TotalVolume ?? 0) > 0)
                 .OrderBy(p => p.TradeDate)
@@ -115,9 +116,6 @@
         }
     }
 
-    // ========================================================================
-    // Chart options
-    // ========================================================================
     private void BuildChartOptions()
     {
         chartOptions = new ApexChartOptions<DailyClosingPrice>
@@ -145,7 +143,8 @@
 
             Xaxis = new XAxis
             {
-                Type = XAxisType.Datetime,
+                Type = XAxisType.Category,
+                TickAmount = 12,
                 Crosshairs = new AxisCrosshairs
                 {
                     Show = true,
@@ -158,7 +157,8 @@
                 },
                 Labels = new XAxisLabels
                 {
-                    Formatter = "function(value, timestamp) { return window.StrategyMate.toPersianDate(timestamp); }",
+                    Rotate = -45,
+                    HideOverlappingLabels = true,
                 },
             },
 
@@ -187,16 +187,11 @@
             {
                 Enabled = true,
                 Shared = true,
-        
-                X = new TooltipX
-                {
-                    Format = "yyyy-MM-dd",
-                },
                 Y = new TooltipY
                 {
-                    Formatter = "function(value, opts) { " +
-                    "var ts = opts.w.globals.seriesX[opts.seriesIndex][opts.dataPointIndex]; " +
-                    "return value.toLocaleString(); }",
+                    Formatter = "function(value) { " +
+                                "var num = Array.isArray(value) ? value[0] : value; " +
+                                "return Math.round(num).toLocaleString(); }",
                 },
             },
 
