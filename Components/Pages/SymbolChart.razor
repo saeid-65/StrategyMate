@@ -41,8 +41,9 @@
         <div class="card border-0 shadow-sm">
             <div class="card-body">
                 <ApexChart TItem="DailyClosingPrice" Title="Closing Price" Options="chartOptions" Height="500">
-                    <ApexPointSeries TItem="DailyClosingPrice" Items="prices" Name="Close" SeriesType="SeriesType.Line"
-                                     XValue="e => e.TradeDate" YValue="e => (decimal)e.AdjustedClosingPrice" />
+                    <ApexPointSeries TItem="DailyClosingPrice" Items="prices" Name="Adjusted Close"
+                                     SeriesType="SeriesType.Line" XValue="e => e.TradeDate"
+                                     YValue="e => (decimal)(e.FullyAdjustedClose ?? e.AdjustedClosingPrice)" />
                 </ApexChart>
             </div>
         </div>

@@ -43,7 +43,9 @@
                 <i class="bi bi-arrow-right me-1"></i>
                 Back to Symbols
             </a>
-            <button class="btn btn-primary" @onclick="LoadDataAsync" disabled="@isLoading">
+            <button class="btn btn-primary"
+                    @onclick="LoadDataAsync"
+                    disabled="@isLoading">
                 @if (isLoading)
                 {
                     <span class="spinner-border spinner-border-sm me-2"></span>
@@ -126,6 +128,17 @@
             }
         </div>
 
+        <!-- ================= Info banner about adjustment ================= -->
+        <div class="alert alert-secondary d-flex align-items-start gap-2 mb-3">
+            <i class="bi bi-info-circle mt-1"></i>
+            <div class="small">
+                <strong>Fully Adjusted Close</strong> is the adjusted closing price
+                back-adjusted for all corporate actions (capital increases, dividends)
+                that occurred after each trade date. Use this column for technical
+                analysis and backtesting.
+            </div>
+        </div>
+
         <!-- ================= Table ================= -->
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white border-bottom d-flex justify-content-between align-items-center">
@@ -139,8 +152,10 @@
                             <tr>
                                 <th class="text-center" style="width: 50px;">#</th>
                                 <th>Date</th>
-                                <th class="text-end">Adjusted Close</th>
-                                <th class="text-end">Change</th>
+                                <th class="text-end">Close</th>
+                                <th class="text-end">Adj. Close</th>
+                                <th class="text-end">Fully Adj. Close</th>
+                                <th class="text-end">Factor</th>
                                 <th class="text-end">Change %</th>
                                 <th class="text-end">Min</th>
                                 <th class="text-end">Max</th>
@@ -149,22 +164,40 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @{
-                                var index = 0;
-                            }
+                            @{ var index = 0; }
                             @foreach (var item in prices.OrderByDescending(p => p.TradeDate))
                             {
                                 index++;
                                 <tr @key="index">
                                     <td class="text-center text-muted small">@index</td>
                                     <td>@item.TradeDate.ToPersianDate()</td>
-                                    <td class="text-end fw-semibold">
+                                    <td class="text-end text-muted">
+                                        @item.ClosingPrice.ToString("N0", CultureInfo.InvariantCulture)
+                                    </td>
+                                    <td class="text-end text-muted">
                                         @item.AdjustedClosingPrice.ToString("N0", CultureInfo.InvariantCulture)
                                     </td>
-                                    <td class="text-end @((item.PriceChange ?? 0) >= 0 ? "text-success" : "text-danger")">
-                                        @((item.PriceChange ?? 0).ToString("N0", CultureInfo.InvariantCulture))
+                                    <td class="text-end fw-semibold text-primary">
+                                        @if (item.FullyAdjustedClose is not null)
+                                        {
+                                            @item.FullyAdjustedClose.Value.ToString("N0", CultureInfo.InvariantCulture)
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted small">—</span>
+                                        }
                                     </td>
-                                    <td class="text-end @(GetChangePercent(item) >= 0 ? "text-success" : "text-danger")">
+                                    <td class="text-end small text-muted">
+                                        @if (item.AdjustmentFactor is not null)
+                                        {
+                                            @item.AdjustmentFactor.Value.ToString("F4", CultureInfo.InvariantCulture)
+                                        }
+                                        else
+                                        {
+                                            <span>1.0000</span>
+                                        }
+                                    </td>
+                                    <td class="text-end @((item.PriceChange ?? 0) >= 0 ? "text-success" : "text-danger")">
                                         @GetChangePercent(item).ToString("F2", CultureInfo.InvariantCulture)%
                                     </td>
                                     <td class="text-end text-muted">
@@ -177,8 +210,7 @@
                                         @(((item.TotalVolume ?? 0) / 1_000_000.0).ToString("N2", CultureInfo.InvariantCulture))
                                     </td>
                                     <td class="text-end">
-                                        @(((item.TotalValue ?? 0) / 1_000_000_000.0).ToString("N2",
-                                CultureInfo.InvariantCulture))
+                                        @(((item.TotalValue ?? 0) / 1_000_000_000.0).ToString("N2", CultureInfo.InvariantCulture))
                                     </td>
                                 </tr>
                             }
@@ -204,6 +236,7 @@
         await LoadDataAsync();
     }
 
+    // ================= Data loading =================
     private async Task LoadDataAsync()
     {
         isLoading = true;
@@ -227,6 +260,12 @@
     }
 
     // ================= Helpers =================
+
+    /// <summary>
+    /// Day-over-day change percentage using the raw closing price series.
+    /// Kept on the raw series because it reflects what the user sees on
+    /// the exchange website (ignoring adjustment effects).
+    /// </summary>
     private static double GetChangePercent(DailyClosingPrice p)
     {
         if (p.YesterdayPrice is null || p.YesterdayPrice == 0) return 0;
@@ -234,6 +273,7 @@
     }
 
     // ================= Return Cards =================
+
     private record ReturnCard(
         string Title,
         string Icon,
@@ -251,39 +291,56 @@
         if (prices is null || prices.Count == 0)
             return result;
 
-        var latest = prices.Last();
-        var latestDate = latest.TradeDate;
-        var latestPrice = latest.AdjustedClosingPrice;
+        // Use the fully adjusted series so returns are comparable over time
+        // (no gaps from capital increases / dividends).
+        var ordered = prices
+            .OrderBy(p => p.TradeDate)
+            .Where(p => p.FullyAdjustedClose is not null)
+            .ToList();
 
-        result.Add(BuildCard("Last Week", "bi-calendar-week", latestDate.AddDays(-7), latestPrice));
-        result.Add(BuildCard("Last Month", "bi-calendar-month", latestDate.AddMonths(-1), latestPrice));
-        result.Add(BuildCard("Last Year", "bi-calendar-year", latestDate.AddYears(-1), latestPrice));
-        result.Add(BuildCard("Since Inception", "bi-graph-up", prices.First().TradeDate, latestPrice));
+        if (ordered.Count == 0)
+            return result;
+
+        var latest = ordered.Last();
+        var latestDate = latest.TradeDate;
+        var latestPrice = latest.FullyAdjustedClose!.Value;
+
+        result.Add(BuildCard("Last Week", "bi-calendar-week",
+            latestDate.AddDays(-7), latestPrice, ordered));
+        result.Add(BuildCard("Last Month", "bi-calendar-month",
+            latestDate.AddMonths(-1), latestPrice, ordered));
+        result.Add(BuildCard("Last Year", "bi-calendar-year",
+            latestDate.AddYears(-1), latestPrice, ordered));
+        result.Add(BuildCard("Since Inception", "bi-graph-up",
+            ordered.First().TradeDate, latestPrice, ordered));
 
         return result;
     }
 
-    private ReturnCard BuildCard(string title, string icon, DateTime fromDate, double latestPrice)
+    private ReturnCard BuildCard(
+        string title, string icon,
+        DateTime fromDate, double latestPrice,
+        List<DailyClosingPrice> ordered)
     {
-        var baseRecord = prices!
-            .FirstOrDefault(p => p.TradeDate >= fromDate);
+        var baseRecord = ordered.FirstOrDefault(p => p.TradeDate >= fromDate);
 
-        if (baseRecord is null || baseRecord.AdjustedClosingPrice == 0)
+        if (baseRecord is null || baseRecord.FullyAdjustedClose is null
+            || baseRecord.FullyAdjustedClose == 0)
         {
             return new ReturnCard(title, icon, false, 0, 0, 0, "-", "-");
         }
 
-        var returnPercent = (latestPrice - baseRecord.AdjustedClosingPrice)
-                            / baseRecord.AdjustedClosingPrice * 100.0;
+        var basePrice = baseRecord.FullyAdjustedClose.Value;
+        var returnPercent = (latestPrice - basePrice) / basePrice * 100.0;
 
         return new ReturnCard(
             Title: title,
             Icon: icon,
             HasData: true,
             ReturnPercent: returnPercent,
-            FromDateValue: baseRecord.AdjustedClosingPrice,
+            FromDateValue: basePrice,
             ToDateValue: latestPrice,
             FromDate: baseRecord.TradeDate.ToPersianDate(),
-            ToDate: prices!.Last().TradeDate.ToPersianDate());
+            ToDate: ordered.Last().TradeDate.ToPersianDate());
     }
 }

@@ -122,6 +122,15 @@ builder.Services.AddScoped<ISyncStatusService, SyncStatusService>();
 
 builder.Services.AddApexCharts();
 
+// Price adjustment service (fetches TSETMC corporate actions).
+builder.Services.AddHttpClient<IPriceAdjustmentService, PriceAdjustmentService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(60);
+    client.DefaultRequestHeaders.Add("User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+    client.DefaultRequestHeaders.Add("Accept", "application/json");
+});
+
 // ========================================================================
 // Batch sync (singletons — shared across the whole application)
 // ========================================================================

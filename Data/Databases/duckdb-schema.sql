@@ -6,12 +6,14 @@
 -- time-range scans during backtesting.
 -- ============================================================================
 
-CREATE TABLE IF NOT EXISTS daily_closing_prices (
+CREATE TABLE daily_closing_prices (
     symbol_id               BIGINT NOT NULL,
     instrument_code         VARCHAR NOT NULL,
     trade_date              DATE NOT NULL,
     closing_price           DOUBLE NOT NULL,
     adjusted_closing_price  DOUBLE NOT NULL,
+    fully_adjusted_close    DOUBLE , 
+    adjustment_factor       DOUBLE DEFAULT 1.0,
     first_price             DOUBLE,
     yesterday_price         DOUBLE,
     min_price               DOUBLE,

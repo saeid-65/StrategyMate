@@ -7,16 +7,20 @@ namespace StrategyMate.Services;
 public class MarketDataService : IMarketDataService
 {
     private readonly MarketDbContext _db;
+    private readonly IPriceAdjustmentService _adjustment;
     private readonly ILogger<MarketDataService> _logger;
 
     // DuckDB is a single-writer database. Serialize write operations
-    // to avoid "database is locked" errors when multiple requests
-    // arrive concurrently.
+    // to avoid "database is locked" errors when multiple requests arrive concurrently.
     private static readonly SemaphoreSlim _writeLock = new(1, 1);
 
-    public MarketDataService(MarketDbContext db, ILogger<MarketDataService> logger)
+    public MarketDataService(
+        MarketDbContext db,
+        IPriceAdjustmentService adjustment,
+        ILogger<MarketDataService> logger)
     {
         _db = db;
+        _adjustment = adjustment;
         _logger = logger;
     }
 
@@ -31,13 +35,16 @@ public class MarketDataService : IMarketDataService
         var list = prices as IList<DailyClosingPrice> ?? prices.ToList();
         if (list.Count == 0) return;
 
+        // Fetch adjustment events and apply them before inserting.
+        var events = await _adjustment.GetEventsAsync(instrumentCode, ct);
+        var adjusted = _adjustment.Apply(list, events);
+
         await _writeLock.WaitAsync(ct);
         try
         {
             await using var conn = _db.CreateConnection();
             await using var transaction = await conn.BeginTransactionAsync(ct);
 
-            // ---- DELETE existing rows ----
             await using (var del = conn.CreateCommand())
             {
                 del.Transaction = transaction;
@@ -47,19 +54,16 @@ public class MarketDataService : IMarketDataService
                 await del.ExecuteNonQueryAsync(ct);
             }
 
-            // ---- INSERT all rows via Mapped Appender ----
-            // The appender validates types at creation and flushes
-            // buffered rows when disposed.
             using (var appender = conn.CreateAppender<DailyClosingPrice, DailyClosingPriceMap>("daily_closing_prices"))
             {
-                appender.AppendRecords(list);
+                appender.AppendRecords(adjusted);
             }
 
             await transaction.CommitAsync(ct);
 
             _logger.LogInformation(
-                "FullReplace: inserted {Count} rows for {Code} (ID={Id})",
-                list.Count, instrumentCode, symbolId);
+                "FullReplace: inserted {Count} rows for {Code} (events={Events})",
+                adjusted.Count, instrumentCode, events.Count);
         }
         finally
         {
@@ -76,12 +80,35 @@ public class MarketDataService : IMarketDataService
         DateTime? sinceDate,
         CancellationToken ct = default)
     {
-        // Filter to only rows strictly newer than the last synced date.
+        var events = await _adjustment.GetEventsAsync(instrumentCode, ct);
+
+        // If any adjustment event happened after the last synced date, we
+        // must rebuild the whole history — the factor for older rows changed.
+        var latestEventDate = events.Count > 0
+            ? events.Max(e => e.Date)
+            : DateTime.MinValue;
+
+        if (sinceDate is not null && latestEventDate > sinceDate.Value)
+        {
+            _logger.LogInformation(
+                "Adjustment event after {Since:yyyy-MM-dd} for {Code}; " +
+                "falling back to full replace.",
+                sinceDate.Value, instrumentCode);
+
+            await FullReplaceAsync(symbolId, instrumentCode, prices, ct);
+            return (prices as IList<DailyClosingPrice>)?.Count ?? prices.Count();
+        }
+
+        // Otherwise, only new rows are inserted. The factor for new rows
+        // uses only events that happened AFTER each row's trade date,
+        // which we compute on the filtered subset.
         var list = prices
             .Where(p => sinceDate is null || p.TradeDate.Date > sinceDate.Value.Date)
             .ToList();
 
         if (list.Count == 0) return 0;
+
+        var adjusted = _adjustment.Apply(list, events);
 
         await _writeLock.WaitAsync(ct);
         try
@@ -91,16 +118,16 @@ public class MarketDataService : IMarketDataService
 
             using (var appender = conn.CreateAppender<DailyClosingPrice, DailyClosingPriceMap>("daily_closing_prices"))
             {
-                appender.AppendRecords(list);
+                appender.AppendRecords(adjusted);
             }
 
             await transaction.CommitAsync(ct);
 
             _logger.LogInformation(
-                "IncrementalSync: inserted {Count} new rows for {Code} (ID={Id})",
-                list.Count, instrumentCode, symbolId);
+                "IncrementalSync: inserted {Count} new rows for {Code}",
+                adjusted.Count, instrumentCode);
 
-            return list.Count;
+            return adjusted.Count;
         }
         finally
         {
@@ -109,7 +136,7 @@ public class MarketDataService : IMarketDataService
     }
 
     // ========================================================================
-    // GetPricesAsync
+    // GetPricesAsync, CountAsync, DeletePricesAsync
     // ========================================================================
     public async Task<List<DailyClosingPrice>> GetPricesAsync(string instrumentCode)
     {
@@ -120,6 +147,7 @@ public class MarketDataService : IMarketDataService
             SELECT
                 symbol_id, instrument_code, trade_date,
                 closing_price, adjusted_closing_price,
+                fully_adjusted_close, adjustment_factor,
                 first_price, yesterday_price,
                 min_price, max_price, price_change,
                 total_trades, total_volume, total_value
@@ -141,39 +169,33 @@ public class MarketDataService : IMarketDataService
                 TradeDate            = reader.GetDateTime(2),
                 ClosingPrice         = reader.GetDouble(3),
                 AdjustedClosingPrice = reader.GetDouble(4),
-                FirstPrice           = reader.IsDBNull(5)  ? null : reader.GetDouble(5),
-                YesterdayPrice       = reader.IsDBNull(6)  ? null : reader.GetDouble(6),
-                MinPrice             = reader.IsDBNull(7)  ? null : reader.GetDouble(7),
-                MaxPrice             = reader.IsDBNull(8)  ? null : reader.GetDouble(8),
-                PriceChange          = reader.IsDBNull(9)  ? null : reader.GetDouble(9),
-                TotalTrades          = reader.IsDBNull(10) ? null : reader.GetInt64(10),
-                TotalVolume          = reader.IsDBNull(11) ? null : reader.GetInt64(11),
-                TotalValue           = reader.IsDBNull(12) ? null : reader.GetDouble(12),
+                FullyAdjustedClose   = reader.IsDBNull(5)  ? null : reader.GetDouble(5),
+                AdjustmentFactor     = reader.IsDBNull(6)  ? null : reader.GetDouble(6),
+                FirstPrice           = reader.IsDBNull(7)  ? null : reader.GetDouble(7),
+                YesterdayPrice       = reader.IsDBNull(8)  ? null : reader.GetDouble(8),
+                MinPrice             = reader.IsDBNull(9)  ? null : reader.GetDouble(9),
+                MaxPrice             = reader.IsDBNull(10) ? null : reader.GetDouble(10),
+                PriceChange          = reader.IsDBNull(11) ? null : reader.GetDouble(11),
+                TotalTrades          = reader.IsDBNull(12) ? null : reader.GetInt64(12),
+                TotalVolume          = reader.IsDBNull(13) ? null : reader.GetInt64(13),
+                TotalValue           = reader.IsDBNull(14) ? null : reader.GetDouble(14),
             });
         }
 
         return result;
     }
 
-    // ========================================================================
-    // CountAsync
-    // ========================================================================
     public async Task<long> CountAsync(string instrumentCode)
     {
         await using var conn = _db.CreateConnection();
         await using var cmd = conn.CreateCommand();
-
         cmd.CommandText =
             "SELECT COUNT(*) FROM daily_closing_prices WHERE instrument_code = $code";
         cmd.Parameters.Add(new DuckDBParameter("code", instrumentCode));
-
         var scalar = await cmd.ExecuteScalarAsync();
         return Convert.ToInt64(scalar);
     }
 
-    // ========================================================================
-    // DeletePricesAsync
-    // ========================================================================
     public async Task DeletePricesAsync(string instrumentCode)
     {
         await _writeLock.WaitAsync();
@@ -181,11 +203,9 @@ public class MarketDataService : IMarketDataService
         {
             await using var conn = _db.CreateConnection();
             await using var cmd = conn.CreateCommand();
-
             cmd.CommandText =
                 "DELETE FROM daily_closing_prices WHERE instrument_code = $code";
             cmd.Parameters.Add(new DuckDBParameter("code", instrumentCode));
-
             await cmd.ExecuteNonQueryAsync();
         }
         finally
