@@ -81,11 +81,14 @@ public class PriceAdjustmentService : IPriceAdjustmentService
 
             price.AdjustmentFactor = factor;
 
-            // Apply the same factor to all OHLC fields.
-            price.FullyAdjustedClose = price.AdjustedClosingPrice * factor;
-            price.FullyAdjustedOpen = price.FirstPrice is null ? null : price.FirstPrice.Value * factor;
-            price.FullyAdjustedHigh = price.MaxPrice is null ? null : price.MaxPrice.Value * factor;
-            price.FullyAdjustedLow = price.MinPrice is null ? null : price.MinPrice.Value * factor;
+            // Round the fully adjusted OHLC to the nearest integer (Rial).
+            // Prices on the Tehran Stock Exchange are always whole Rials,
+            // so keeping decimals would only create noise for display and
+            // backtesting.
+            price.FullyAdjustedClose = Math.Round(price.AdjustedClosingPrice * factor);
+            price.FullyAdjustedOpen = price.FirstPrice is null ? null : Math.Round(price.FirstPrice.Value * factor);
+            price.FullyAdjustedHigh = price.MaxPrice is null ? null : Math.Round(price.MaxPrice.Value * factor);
+            price.FullyAdjustedLow = price.MinPrice is null ? null : Math.Round(price.MinPrice.Value * factor);
         }
 
         return sortedPrices;

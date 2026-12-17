@@ -1,47 +1,70 @@
 @page "/symbol-chart/{InstrumentCode}"
+@using System.Globalization
+@using StrategyMate.Helpers
 @using StrategyMate.Models
 @using StrategyMate.Services
 @inject IMarketDataService MarketData
 @inject ISymbolService SymbolService
 @inject ILogger<SymbolChart> Logger
 
-<PageTitle>Price Chart</PageTitle>
+<PageTitle>Price Chart - @(symbol?.SymbolName ?? InstrumentCode)</PageTitle>
 
 <div class="container-fluid py-4" dir="rtl">
-    <div class="d-flex justify-content-between align-items-center mb-4">
+
+    <!-- ================= Header ================= -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
             <h3 class="mb-1 fw-bold">
                 <i class="bi bi-graph-up text-primary me-2"></i>
                 @(symbol?.SymbolName ?? InstrumentCode)
             </h3>
-            <small class="text-muted">Closing Price History</small>
+            <small class="text-muted">
+                Adjusted Closing Price History
+                @if (tradingDays is { Count: > 0 })
+                {
+                    <span class="ms-2 badge bg-primary">@tradingDays.Count days</span>
+                }
+            </small>
         </div>
-        <a href="/symbols" class="btn btn-outline-secondary">
-            <i class="bi bi-arrow-right me-1"></i> Back to Symbols
-        </a>
+        <div class="d-flex gap-2">
+            <a href="/closing-prices/@InstrumentCode" class="btn btn-outline-secondary">
+                <i class="bi bi-table me-1"></i>
+                Prices
+            </a>
+            <a href="/symbols" class="btn btn-outline-secondary">
+                <i class="bi bi-arrow-right me-1"></i>
+                Back to Symbols
+            </a>
+        </div>
     </div>
 
+    <!-- ================= States ================= -->
     @if (isLoading)
     {
         <div class="text-center py-5">
-            <div class="spinner-border text-primary" role="status"></div>
+            <div class="spinner-border text-primary" role="status" style="width: 3rem; height: 3rem;"></div>
             <div class="mt-3 text-muted">Loading chart data...</div>
         </div>
     }
     else if (errorMessage is not null)
     {
-        <div class="alert alert-danger">@errorMessage</div>
+        <div class="alert alert-danger">
+            <strong>Failed to load chart data.</strong>
+            <div class="small mt-1">@errorMessage</div>
+        </div>
     }
-    else if (prices is null || prices.Count == 0)
+    else if (tradingDays is null || tradingDays.Count == 0)
     {
-        <div class="alert alert-info">No price data available for this symbol.</div>
+        <div class="alert alert-info">
+            No trading data available for this symbol.
+        </div>
     }
     else
     {
         <div class="card border-0 shadow-sm">
             <div class="card-body">
-                <ApexChart TItem="DailyClosingPrice" Title="Closing Price" Options="chartOptions" Height="500">
-                    <ApexPointSeries TItem="DailyClosingPrice" Items="prices" Name="Adjusted Close"
+                <ApexChart TItem="DailyClosingPrice" Title="Adjusted Closing Price" Options="chartOptions" Height="550">
+                    <ApexPointSeries TItem="DailyClosingPrice" Items="tradingDays" Name="Adjusted Close"
                                      SeriesType="SeriesType.Line" XValue="e => e.TradeDate"
                                      YValue="e => (decimal)(e.FullyAdjustedClose ?? e.AdjustedClosingPrice)" />
                 </ApexChart>
@@ -56,10 +79,10 @@
 
     private Symbol? symbol;
     private List<DailyClosingPrice>? prices;
+    private List<DailyClosingPrice>? tradingDays;
     private bool isLoading = true;
     private string? errorMessage;
 
-    // Each chart instance must have its own options object.
     private ApexChartOptions<DailyClosingPrice> chartOptions = new();
 
     protected override async Task OnParametersSetAsync()
@@ -71,6 +94,15 @@
         {
             symbol = await SymbolService.GetSymbolAsync(InstrumentCode);
             prices = await MarketData.GetPricesAsync(InstrumentCode);
+
+            // Filter out zero-volume days (trading halts, holidays, etc.)
+            // to keep the chart continuous like professional brokerage charts.
+            tradingDays = prices
+                .Where(p => (p.TotalVolume ?? 0) > 0)
+                .OrderBy(p => p.TradeDate)
+                .ToList();
+
+            BuildChartOptions();
         }
         catch (Exception ex)
         {
@@ -81,5 +113,98 @@
         {
             isLoading = false;
         }
+    }
+
+    // ========================================================================
+    // Chart options
+    // ========================================================================
+    private void BuildChartOptions()
+    {
+        chartOptions = new ApexChartOptions<DailyClosingPrice>
+        {
+            Chart = new Chart
+            {
+                Zoom = new Zoom
+                {
+                    Enabled = true,
+                    Type = AxisType.X,
+                    AutoScaleYaxis = true,
+                },
+                Toolbar = new Toolbar
+                {
+                    Show = true,
+                    Tools = new Tools
+                    {
+                        Zoomin = true,
+                        Zoomout = true,
+                        Pan = true,
+                        Reset = true,
+                    },
+                },
+            },
+
+            Xaxis = new XAxis
+            {
+                Type = XAxisType.Datetime,
+                Crosshairs = new AxisCrosshairs
+                {
+                    Show = true,
+                    Width = 1,
+                    Stroke = new CrosshairStroke
+                    {
+                        Color = "#b6b6b6",
+                        DashArray = 3,
+                    },
+                },
+                Labels = new XAxisLabels
+                {
+                    Formatter = "function(value, timestamp) { return window.StrategyMate.toPersianDate(timestamp); }",
+                },
+            },
+
+            Yaxis = new List<YAxis>
+            {
+                new YAxis
+                {
+                    Crosshairs = new AxisCrosshairs
+                    {
+                        Show = true,
+                        Width = 1,
+                        Stroke = new CrosshairStroke
+                        {
+                            Color = "#b6b6b6",
+                            DashArray = 3,
+                        },
+                    },
+                    Labels = new YAxisLabels
+                    {
+                        Formatter = "function(value) { return value.toLocaleString(); }",
+                    },
+                },
+            },
+
+            Tooltip = new Tooltip
+            {
+                Enabled = true,
+                Shared = true,
+        
+                X = new TooltipX
+                {
+                    Format = "yyyy-MM-dd",
+                },
+                Y = new TooltipY
+                {
+                    Formatter = "function(value, opts) { " +
+                    "var ts = opts.w.globals.seriesX[opts.seriesIndex][opts.dataPointIndex]; " +
+                    "return value.toLocaleString(); }",
+                },
+            },
+
+            Grid = new Grid
+            {
+                BorderColor = "#e5e7eb",
+                StrokeDashArray = 3,
+            },
+        };
     }
 }
