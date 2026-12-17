@@ -1,0 +1,8 @@
+/* Smooth fade when switching between adjusted and raw prices. */
+.table-responsive {
+    transition: opacity 0.15s ease;
+}
+
+.table-fading {
+    opacity: 0.4;
+}

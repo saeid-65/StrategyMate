@@ -147,7 +147,9 @@ public class MarketDataService : IMarketDataService
             SELECT
                 symbol_id, instrument_code, trade_date,
                 closing_price, adjusted_closing_price,
-                fully_adjusted_close, adjustment_factor,
+                fully_adjusted_open, fully_adjusted_high,
+                fully_adjusted_low, fully_adjusted_close,
+                adjustment_factor,
                 first_price, yesterday_price,
                 min_price, max_price, price_change,
                 total_trades, total_volume, total_value
@@ -164,21 +166,24 @@ public class MarketDataService : IMarketDataService
         {
             result.Add(new DailyClosingPrice
             {
-                SymbolId             = reader.GetInt64(0),
-                InstrumentCode       = reader.GetString(1),
-                TradeDate            = reader.GetDateTime(2),
-                ClosingPrice         = reader.GetDouble(3),
+                SymbolId = reader.GetInt64(0),
+                InstrumentCode = reader.GetString(1),
+                TradeDate = reader.GetDateTime(2),
+                ClosingPrice = reader.GetDouble(3),
                 AdjustedClosingPrice = reader.GetDouble(4),
-                FullyAdjustedClose   = reader.IsDBNull(5)  ? null : reader.GetDouble(5),
-                AdjustmentFactor     = reader.IsDBNull(6)  ? null : reader.GetDouble(6),
-                FirstPrice           = reader.IsDBNull(7)  ? null : reader.GetDouble(7),
-                YesterdayPrice       = reader.IsDBNull(8)  ? null : reader.GetDouble(8),
-                MinPrice             = reader.IsDBNull(9)  ? null : reader.GetDouble(9),
-                MaxPrice             = reader.IsDBNull(10) ? null : reader.GetDouble(10),
-                PriceChange          = reader.IsDBNull(11) ? null : reader.GetDouble(11),
-                TotalTrades          = reader.IsDBNull(12) ? null : reader.GetInt64(12),
-                TotalVolume          = reader.IsDBNull(13) ? null : reader.GetInt64(13),
-                TotalValue           = reader.IsDBNull(14) ? null : reader.GetDouble(14),
+                FullyAdjustedOpen = reader.IsDBNull(5) ? null : reader.GetDouble(5),
+                FullyAdjustedHigh = reader.IsDBNull(6) ? null : reader.GetDouble(6),
+                FullyAdjustedLow = reader.IsDBNull(7) ? null : reader.GetDouble(7),
+                FullyAdjustedClose = reader.IsDBNull(8) ? null : reader.GetDouble(8),
+                AdjustmentFactor = reader.IsDBNull(9) ? null : reader.GetDouble(9),
+                FirstPrice = reader.IsDBNull(10) ? null : reader.GetDouble(10),
+                YesterdayPrice = reader.IsDBNull(11) ? null : reader.GetDouble(11),
+                MinPrice = reader.IsDBNull(12) ? null : reader.GetDouble(12),
+                MaxPrice = reader.IsDBNull(13) ? null : reader.GetDouble(13),
+                PriceChange = reader.IsDBNull(14) ? null : reader.GetDouble(14),
+                TotalTrades = reader.IsDBNull(15) ? null : reader.GetInt64(15),
+                TotalVolume = reader.IsDBNull(16) ? null : reader.GetInt64(16),
+                TotalValue = reader.IsDBNull(17) ? null : reader.GetDouble(17),
             });
         }
 

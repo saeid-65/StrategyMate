@@ -63,15 +63,12 @@ public class PriceAdjustmentService : IPriceAdjustmentService
     // Apply
     // ========================================================================
     public List<DailyClosingPrice> Apply(
-        IEnumerable<DailyClosingPrice> prices,
-        IEnumerable<AdjustmentEvent> events)
+    IEnumerable<DailyClosingPrice> prices,
+    IEnumerable<AdjustmentEvent> events)
     {
         var sortedPrices = prices.OrderBy(p => p.TradeDate).ToList();
         var sortedEvents = events.OrderBy(e => e.Date).ToList();
 
-        // For each price date, the factor is the product of all event
-        // factors whose ex-date is STRICTLY AFTER the trade date.
-        // This back-adjusts the entire series to today's price level.
         foreach (var price in sortedPrices)
         {
             double factor = 1.0;
@@ -79,13 +76,16 @@ public class PriceAdjustmentService : IPriceAdjustmentService
             foreach (var ev in sortedEvents)
             {
                 if (ev.Date > price.TradeDate)
-                {
                     factor *= ev.TotalFactor;
-                }
             }
 
             price.AdjustmentFactor = factor;
+
+            // Apply the same factor to all OHLC fields.
             price.FullyAdjustedClose = price.AdjustedClosingPrice * factor;
+            price.FullyAdjustedOpen = price.FirstPrice is null ? null : price.FirstPrice.Value * factor;
+            price.FullyAdjustedHigh = price.MaxPrice is null ? null : price.MaxPrice.Value * factor;
+            price.FullyAdjustedLow = price.MinPrice is null ? null : price.MinPrice.Value * factor;
         }
 
         return sortedPrices;

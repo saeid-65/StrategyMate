@@ -14,18 +14,11 @@ public class DailyClosingPrice
     public double ClosingPrice { get; set; }
     public double AdjustedClosingPrice { get; set; }
 
-    // ---- Fully adjusted (back-adjusted to today's price level) ----
-    /// <summary>
-    /// Closing price adjusted for ALL corporate actions that happened
-    /// AFTER this trade date. This is the series to use for backtesting
-    /// and technical indicators.
-    /// </summary>
+    // ---- Fully adjusted OHLC (back-adjusted to today's price level) ----
+    public double? FullyAdjustedOpen { get; set; }
+    public double? FullyAdjustedHigh { get; set; }
+    public double? FullyAdjustedLow { get; set; }
     public double? FullyAdjustedClose { get; set; }
-
-    /// <summary>
-    /// Cumulative adjustment factor applied to produce FullyAdjustedClose.
-    /// 1.0 means no adjustment was needed.
-    /// </summary>
     public double? AdjustmentFactor { get; set; }
 
     // ---- Other OHLCV fields ----
