@@ -10,6 +10,7 @@
 
 <div class="container-fluid py-4" dir="rtl">
 
+    <!-- ================= Header ================= -->
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
         <div>
             <h3 class="mb-1 fw-bold">
@@ -36,6 +37,58 @@
         </div>
     </div>
 
+    <!-- ================= Chart mode selector ================= -->
+    <div class="card border-0 shadow-sm mb-3">
+        <div class="card-body py-2">
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                <span class="text-muted small">Chart type:</span>
+
+                <div class="form-check form-check-inline mb-0">
+                    <input class="form-check-input"
+                           type="radio"
+                           name="chartMode"
+                           id="modeLine"
+                           value="line"
+                           @onchange="@(() => OnChartModeChanged("line"))"
+                           checked="@(chartMode == "line")" />
+                    <label class="form-check-label" for="modeLine">
+                        <i class="bi bi-graph-up me-1"></i>
+                        Line
+                    </label>
+                </div>
+
+                <div class="form-check form-check-inline mb-0">
+                    <input class="form-check-input"
+                           type="radio"
+                           name="chartMode"
+                           id="modeCandle"
+                           value="candle"
+                           @onchange="@(() => OnChartModeChanged("candle"))"
+                           checked="@(chartMode == "candle")" />
+                    <label class="form-check-label" for="modeCandle">
+                        <i class="bi bi-bar-chart me-1"></i>
+                        Candle
+                    </label>
+                </div>
+
+                <div class="form-check form-check-inline mb-0">
+                    <input class="form-check-input"
+                           type="radio"
+                           name="chartMode"
+                           id="modeLog"
+                           value="log"
+                           @onchange="@(() => OnChartModeChanged("log"))"
+                           checked="@(chartMode == "log")" />
+                    <label class="form-check-label" for="modeLog">
+                        <i class="bi bi-graph-up-arrow me-1"></i>
+                        Logarithmic
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= States ================= -->
     @if (isLoading)
     {
         <div class="text-center py-5">
@@ -60,17 +113,38 @@
     {
         <div class="card border-0 shadow-sm">
             <div class="card-body">
-                <ApexChart TItem="DailyClosingPrice"
-                           Title="Adjusted Closing Price"
-                           Options="chartOptions"
-                           Height="550">
-                    <ApexPointSeries TItem="DailyClosingPrice"
-                                     Items="tradingDays"
-                                     Name="Adjusted Close"
-                                     SeriesType="SeriesType.Line"
-                                     XValue="@(e => e.TradeDate.ToPersianDate())"
-                                     YValue="e => (decimal)(e.FullyAdjustedClose ?? e.AdjustedClosingPrice)" />
-                </ApexChart>
+                @if (chartMode == "candle")
+                {
+                    <ApexChart @key="chartMode"
+                                TItem="DailyClosingPrice"
+                               Title="Candlestick (Adjusted)"
+                               Options="chartOptions"
+                               Height="550">
+                        <ApexCandleSeries TItem="DailyClosingPrice"
+                                          Items="tradingDays"
+                                          Name="Price"
+                                          XValue="@(e => e.TradeDate.ToPersianDate())"
+                                          Open="e => (decimal)(e.FullyAdjustedOpen ?? e.AdjustedClosingPrice)"
+                                          High="e => (decimal)(e.FullyAdjustedHigh ?? e.AdjustedClosingPrice)"
+                                          Low="e => (decimal)(e.FullyAdjustedLow ?? e.AdjustedClosingPrice)"
+                                          Close="e => (decimal)(e.FullyAdjustedClose ?? e.AdjustedClosingPrice)" />
+                    </ApexChart>
+                }
+                else
+                {
+                    <ApexChart @key="chartMode"
+                               TItem="DailyClosingPrice"
+                               Title="@(chartMode == "log" ? "Logarithmic" : "Line")"
+                               Options="chartOptions"
+                               Height="550">
+                        <ApexPointSeries TItem="DailyClosingPrice"
+                                         Items="tradingDays"
+                                         Name="Adjusted Close"
+                                         SeriesType="SeriesType.Line"
+                                         XValue="@(e => e.TradeDate.ToPersianDate())"
+                                         YValue="e => (decimal)(e.FullyAdjustedClose ?? e.AdjustedClosingPrice)" />
+                    </ApexChart>
+                }
             </div>
         </div>
     }
@@ -86,8 +160,12 @@
     private bool isLoading = true;
     private string? errorMessage;
 
+    // Display mode: "line" | "candle" | "log"
+    private string chartMode = "line";
+
     private ApexChartOptions<DailyClosingPrice> chartOptions = new();
 
+    // ================= Lifecycle =================
     protected override async Task OnParametersSetAsync()
     {
         isLoading = true;
@@ -98,6 +176,7 @@
             symbol = await SymbolService.GetSymbolAsync(InstrumentCode);
             prices = await MarketData.GetPricesAsync(InstrumentCode);
 
+            // Filter out zero-volume days so the chart is continuous.
             tradingDays = prices
                 .Where(p => (p.TotalVolume ?? 0) > 0)
                 .OrderBy(p => p.TradeDate)
@@ -116,6 +195,16 @@
         }
     }
 
+    // ================= Mode switching =================
+    private void OnChartModeChanged(string mode)
+    {
+        if (chartMode == mode) return;
+
+        chartMode = mode;
+        BuildChartOptions();
+    }
+
+    // ================= Chart options =================
     private void BuildChartOptions()
     {
         chartOptions = new ApexChartOptions<DailyClosingPrice>
@@ -166,6 +255,7 @@
             {
                 new YAxis
                 {
+                    Logarithmic = chartMode == "log",
                     Crosshairs = new AxisCrosshairs
                     {
                         Show = true,
