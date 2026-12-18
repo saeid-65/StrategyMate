@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using StrategyMate.Components;
 using StrategyMate.Data;
 using StrategyMate.Services;
+using StrategyMate.Services.Strategies;
+using StrategyMate.Services.Backtest;
 using ApexCharts;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -121,6 +123,14 @@ builder.Services.AddScoped<IMarketDataService, MarketDataService>();
 builder.Services.AddScoped<ISyncStatusService, SyncStatusService>();
 
 builder.Services.AddApexCharts();
+
+builder.Services.AddScoped<IIndicatorService, IndicatorService>();
+
+builder.Services.AddScoped<IBacktestEngine, BacktestEngine>();
+
+// Strategies are transient because they hold no state and may be
+// created with different parameters per backtest.
+builder.Services.AddTransient<RsiCrossoverStrategy>();
 
 // Price adjustment service (fetches TSETMC corporate actions).
 builder.Services.AddHttpClient<IPriceAdjustmentService, PriceAdjustmentService>(client =>

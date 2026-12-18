@@ -1,0 +1,62 @@
+
+@page "/indicator-test/{InstrumentCode}"
+@using StrategyMate.Models
+@using StrategyMate.Services
+@using StrategyMate.Helpers
+@inject IMarketDataService MarketData
+@inject IIndicatorService Indicators
+@inject ISymbolService SymbolService
+
+<PageTitle>Indicator Test</PageTitle>
+
+<div class="container py-4" dir="rtl">
+    <h3>Indicator Test — @InstrumentCode</h3>
+
+    @if (prices is null)
+    {
+        <div class="spinner-border"></div>
+    }
+    else
+    {
+        <div class="alert alert-info">
+            @prices.Count bars loaded.
+            Last SMA(20): <strong>@(sma.LastOrDefault()?.ToString("N2") ?? "—")</strong>
+            Last RSI(14): <strong>@(rsi.LastOrDefault()?.ToString("F2") ?? "—")</strong>
+        </div>
+
+        <table class="table table-sm">
+            <thead>
+                <tr><th>Date</th><th>Close</th><th>SMA(20)</th><th>RSI(14)</th></tr>
+            </thead>
+            <tbody>
+                @for (var i = 0; i < prices.Count; i++)
+                {
+                    <tr>
+                        <td>@prices[i].TradeDate.ToPersianDate()</td>
+                        <td>@(prices[i].FullyAdjustedClose ?? prices[i].AdjustedClosingPrice)</td>
+                        <td>@(sma[i]?.ToString("N2") ?? "—")</td>
+                        <td>@(rsi[i]?.ToString("F2") ?? "—")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    [Parameter] public string InstrumentCode { get; set; } = string.Empty;
+
+    private List<DailyClosingPrice>? prices;
+    private List<double?> sma = new();
+    private List<double?> rsi = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        prices = await MarketData.GetPricesAsync(InstrumentCode);
+        if (prices.Count > 0)
+        {
+            sma = Indicators.Sma(prices, 20);
+            rsi = Indicators.Rsi(prices, 14);
+        }
+    }
+}

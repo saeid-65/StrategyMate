@@ -1,0 +1,344 @@
+@page "/backtest-test/{InstrumentCode}"
+@using System.Globalization
+@using StrategyMate.Helpers
+@using StrategyMate.Models
+@using StrategyMate.Services
+@using StrategyMate.Services.Backtest
+@using StrategyMate.Services.Strategies
+@inject IBacktestEngine Engine
+@inject IMarketDataService MarketData
+@inject IIndicatorService Indicators
+
+<PageTitle>Backtest Test</PageTitle>
+
+<div class="container-fluid py-4" dir="rtl">
+    <h3>Backtest — @InstrumentCode</h3>
+
+    @if (result is null)
+    {
+        <div class="spinner-border"></div>
+    }
+    else
+    {
+        <!-- ================= Metrics Cards ================= -->
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-md-3">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="text-muted small">Total Return</div>
+                        <div class="fs-4 fw-bold @(result.TotalReturnPct >= 0 ? "text-success" : "text-danger")">
+                            @result.TotalReturnPct.ToString("F2", CultureInfo.InvariantCulture)%
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="text-muted small">CAGR</div>
+                        <div class="fs-4 fw-bold">
+                            @result.CagrPct.ToString("F2", CultureInfo.InvariantCulture)%
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="text-muted small">Max Drawdown</div>
+                        <div class="fs-4 fw-bold text-danger">
+                            @result.MaxDrawdownPct.ToString("F2", CultureInfo.InvariantCulture)%
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="text-muted small">Sharpe</div>
+                        <div class="fs-4 fw-bold">
+                            @result.SharpeRatio.ToString("F2", CultureInfo.InvariantCulture)
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="text-muted small">Trades</div>
+                        <div class="fs-4 fw-bold">@result.TotalTrades</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="text-muted small">Win Rate</div>
+                        <div class="fs-4 fw-bold">
+                            @result.WinRatePct.ToString("F1", CultureInfo.InvariantCulture)%
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="text-muted small">Profit Factor</div>
+                        <div class="fs-4 fw-bold">
+                            @result.ProfitFactor.ToString("F2", CultureInfo.InvariantCulture)
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="text-muted small">Final Equity</div>
+                        <div class="fs-4 fw-bold">
+                            @result.FinalEquity.ToString("N0", CultureInfo.InvariantCulture)
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= Equity Curve ================= -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-white border-bottom">
+                <h6 class="mb-0 fw-bold">
+                    <i class="bi bi-graph-up-arrow me-1"></i>
+                    Equity Curve
+                </h6>
+            </div>
+            <div class="card-body">
+                <ApexChart TItem="EquityPoint"
+                           Title="Equity"
+                           Options="equityChartOptions"
+                           Height="350">
+                    <ApexPointSeries TItem="EquityPoint"
+                                     Items="result.EquityCurve"
+                                     Name="Equity"
+                                     SeriesType="SeriesType.Area"
+                                     XValue="@(e => e.Date.ToPersianDate())"
+                                     YValue="e => e.Equity" />
+                </ApexChart>
+            </div>
+        </div>
+
+        <!-- ================= Price Chart with Signals ================= -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-header bg-white border-bottom">
+                <h6 class="mb-0 fw-bold">
+                    <i class="bi bi-graph-up me-1"></i>
+                    Price with Signals
+                </h6>
+            </div>
+            <div class="card-body">
+                <ApexChart TItem="DailyClosingPrice"
+                           Title="Adjusted Close"
+                           Options="priceChartOptions"
+                           Height="400">
+                    <ApexPointSeries TItem="DailyClosingPrice"
+                                     Items="tradingDays"
+                                     Name="Adjusted Close"
+                                     SeriesType="SeriesType.Line"
+                                     XValue="@(e => e.TradeDate.ToPersianDate())"
+                                     YValue="e => (decimal)(e.FullyAdjustedClose ?? e.AdjustedClosingPrice)" />
+                </ApexChart>
+            </div>
+        </div>
+
+        <!-- ================= Trades Table ================= -->
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white border-bottom">
+                <h6 class="mb-0 fw-bold">Trades (@result.TotalTrades)</h6>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light sticky-top">
+                            <tr>
+                                <th>#</th>
+                                <th>Entry Date</th>
+                                <th class="text-end">Entry Price</th>
+                                <th>Exit Date</th>
+                                <th class="text-end">Exit Price</th>
+                                <th class="text-end">Profit</th>
+                                <th class="text-end">Profit %</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @{ var index = 0; }
+                            @foreach (var t in result.Trades)
+                            {
+                                index++;
+                                <tr @key="index" class="@(t.Profit >= 0 ? "table-success" : "table-danger")">
+                                    <td>@index</td>
+                                    <td>@t.EntryDate.ToPersianDate()</td>
+                                    <td class="text-end">@t.EntryPrice.ToString("N0", CultureInfo.InvariantCulture)</td>
+                                    <td>@t.ExitDate.ToPersianDate()</td>
+                                    <td class="text-end">@t.ExitPrice.ToString("N0", CultureInfo.InvariantCulture)</td>
+                                    <td class="text-end @(t.Profit >= 0 ? "text-success" : "text-danger")">
+                                        @t.Profit.ToString("N0", CultureInfo.InvariantCulture)
+                                    </td>
+                                    <td class="text-end @(t.ProfitPct >= 0 ? "text-success" : "text-danger")">
+                                        @t.ProfitPct.ToString("F2", CultureInfo.InvariantCulture)%
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public string InstrumentCode { get; set; } = string.Empty;
+
+    private BacktestResult? result;
+    private List<DailyClosingPrice>? tradingDays;
+
+    private ApexChartOptions<EquityPoint> equityChartOptions = new();
+    private ApexChartOptions<DailyClosingPrice> priceChartOptions = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var prices = await MarketData.GetPricesAsync(InstrumentCode);
+        tradingDays = prices
+            .Where(p => (p.TotalVolume ?? 0) > 0)
+            .OrderBy(p => p.TradeDate)
+            .ToList();
+
+        var strategy = new RsiCrossoverStrategy(Indicators, 14, 30, 70);
+        result = await Engine.RunAsync(InstrumentCode, strategy, 100_000_000m);
+
+        BuildEquityChartOptions();
+        BuildPriceChartOptions();
+    }
+
+    // ================= Equity Curve options =================
+    private void BuildEquityChartOptions()
+    {
+        equityChartOptions = new ApexChartOptions<EquityPoint>
+        {
+            Chart = new Chart
+            {
+                Zoom = new Zoom { Enabled = true, Type = AxisType.X, AutoScaleYaxis = true },
+                Toolbar = new Toolbar
+                {
+                    Show = true,
+                    Tools = new Tools { Zoomin = true, Zoomout = true, Pan = true, Reset = true },
+                },
+            },
+            Xaxis = new XAxis
+            {
+                Type = XAxisType.Category,
+                TickAmount = 12,
+                Crosshairs = new AxisCrosshairs { Show = true, Width = 1, Stroke = new CrosshairStroke { Color = "#b6b6b6", DashArray = 3 } },
+                Labels = new XAxisLabels { Rotate = -45, HideOverlappingLabels = true },
+            },
+            Yaxis = new List<YAxis>
+            {
+                new YAxis
+                {
+                    Crosshairs = new AxisCrosshairs { Show = true, Width = 1, Stroke = new CrosshairStroke { Color = "#b6b6b6", DashArray = 3 } },
+                    Labels = new YAxisLabels { Formatter = "function(value) { return value.toLocaleString(); }" },
+                },
+            },
+            Tooltip = new Tooltip
+            {
+                Enabled = true,
+                Shared = true,
+                Y = new TooltipY
+                {
+                    Formatter = "function(value) { " +
+                                "var num = Array.isArray(value) ? value[0] : value; " +
+                                "return Math.round(num).toLocaleString(); }",
+                },
+            },
+            Grid = new Grid { BorderColor = "#e5e7eb", StrokeDashArray = 3 },
+        };
+    }
+
+    // ================= Price Chart options (with effective signal annotations) =================
+    private void BuildPriceChartOptions()
+    {
+        var annotations = new Annotations
+        {
+            Yaxis = new List<AnnotationsYAxis>(),
+            Points = new List<AnnotationsPoint>(),
+        };
+
+        if (result?.EffectiveSignals is not null)
+        {
+            foreach (var s in result.EffectiveSignals)
+            {
+                annotations.Points.Add(new AnnotationsPoint
+                {
+                    X = s.Date.ToPersianDate(),
+                    Y = (double)s.Price,
+                    Marker = new AnnotationMarker
+                    {
+                        Size = 6,
+                        FillColor = s.Type == SignalType.Buy ? "#16a34a" : "#dc2626",
+                        StrokeColor = "#ffffff",
+                        StrokeWidth = 1,
+                    },
+                    Label = new Label
+                    {
+                        Text = s.Type == SignalType.Buy ? "B" : "S",
+                        Style = new Style
+                        {
+                            Color = s.Type == SignalType.Buy ? "#16a34a" : "#dc2626",
+                            FontSize = "11px",
+                        },
+                        OffsetY = s.Type == SignalType.Buy ? 20 : -20,
+                    },
+                });
+            }
+        }
+
+        priceChartOptions = new ApexChartOptions<DailyClosingPrice>
+        {
+            Chart = new Chart
+            {
+                Zoom = new Zoom { Enabled = true, Type = AxisType.X, AutoScaleYaxis = true },
+                Toolbar = new Toolbar
+                {
+                    Show = true,
+                    Tools = new Tools { Zoomin = true, Zoomout = true, Pan = true, Reset = true },
+                },
+            },
+            Xaxis = new XAxis
+            {
+                Type = XAxisType.Category,
+                TickAmount = 12,
+                Crosshairs = new AxisCrosshairs { Show = true, Width = 1, Stroke = new CrosshairStroke { Color = "#b6b6b6", DashArray = 3 } },
+                Labels = new XAxisLabels { Rotate = -45, HideOverlappingLabels = true },
+            },
+            Yaxis = new List<YAxis>
+            {
+                new YAxis
+                {
+                    Crosshairs = new AxisCrosshairs { Show = true, Width = 1, Stroke = new CrosshairStroke { Color = "#b6b6b6", DashArray = 3 } },
+                    Labels = new YAxisLabels { Formatter = "function(value) { return value.toLocaleString(); }" },
+                },
+            },
+            Tooltip = new Tooltip
+            {
+                Enabled = true,
+                Shared = true,
+                Y = new TooltipY
+                {
+                    Formatter = "function(value) { " +
+                                "var num = Array.isArray(value) ? value[0] : value; " +
+                                "return Math.round(num).toLocaleString(); }",
+                },
+            },
+            Grid = new Grid { BorderColor = "#e5e7eb", StrokeDashArray = 3 },
+            Annotations = annotations,
+        };
+    }
+}
